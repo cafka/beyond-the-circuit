@@ -29,7 +29,15 @@ type Entrada =
 type Linea = Entrada & { prev: string };
 
 export type EstadoLedger =
-  | { fiable: true; gastado_usd: number; llamadas: number; reservas_abiertas: number }
+  | {
+      fiable: true;
+      gastado_usd: number;
+      /** Solicitudes intentadas: toda reserva escrita en el diario, incluidas las rechazadas antes de procesarse. */
+      intentadas: number;
+      /** Solicitudes facturables: las intentadas menos las liberadas (rechazo confirmado previo al procesamiento). Es el número que limita `max_calls`. */
+      facturadas: number;
+      reservas_abiertas: number;
+    }
   | { fiable: false; motivo: string };
 
 const GENESIS = "genesis";
@@ -61,7 +69,10 @@ export class LedgerReal {
   private ultimoHash = GENESIS;
   private abiertas = new Map<string, number>();
   private gastado = 0;
+  /** Solicitudes facturables (reservadas y no liberadas). */
   private llamadas = 0;
+  /** Solicitudes intentadas (todas las reservas). */
+  private intentadas = 0;
 
   constructor(
     private readonly ruta: string,
@@ -117,6 +128,7 @@ export class LedgerReal {
         this.abiertas.set(l.id, l.usd);
         this.gastado += l.usd;
         this.llamadas += 1;
+        this.intentadas += 1;
       } else if (l.tipo === "cargo") {
         const reservado = this.abiertas.get(l.id);
         if (reservado === undefined || !(l.usd >= 0)) return this.bloquear(`cargo_invalido_linea_${i + 1}`);
@@ -137,7 +149,11 @@ export class LedgerReal {
     this.ultimoHash = prev;
     // Reservas abiertas al iniciar: el proceso anterior cayó durante la llamada.
     // Quedan contadas por su estimado completo (ya sumado en `gastado`).
-    return { fiable: true, gastado_usd: this.gastado, llamadas: this.llamadas, reservas_abiertas: this.abiertas.size };
+    return this.fiableActual();
+  }
+
+  private fiableActual(): EstadoLedger {
+    return { fiable: true, gastado_usd: this.gastado, intentadas: this.intentadas, facturadas: this.llamadas, reservas_abiertas: this.abiertas.size };
   }
 
   /** Escribe una línea encadenada y la sincroniza a disco. Cualquier fallo bloquea el diario. */
@@ -186,8 +202,9 @@ export class LedgerReal {
       this.abiertas.set(it.id, it.usd);
       this.gastado += it.usd;
       this.llamadas += 1;
+      this.intentadas += 1;
     }
-    this.estado = { fiable: true, gastado_usd: this.gastado, llamadas: this.llamadas, reservas_abiertas: this.abiertas.size };
+    this.estado = this.fiableActual();
     return true;
   }
 
@@ -197,7 +214,7 @@ export class LedgerReal {
     if (!this.escribir({ tipo: "cargo", id, usd, fecha: this.reloj().toISOString() })) return;
     this.gastado += usd - reservado;
     this.abiertas.delete(id);
-    this.estado = { fiable: true, gastado_usd: this.gastado, llamadas: this.llamadas, reservas_abiertas: this.abiertas.size };
+    this.estado = this.fiableActual();
   }
 
   liberar(id: string): void {
@@ -207,6 +224,6 @@ export class LedgerReal {
     this.gastado -= reservado;
     this.llamadas -= 1;
     this.abiertas.delete(id);
-    this.estado = { fiable: true, gastado_usd: this.gastado, llamadas: this.llamadas, reservas_abiertas: this.abiertas.size };
+    this.estado = this.fiableActual();
   }
 }

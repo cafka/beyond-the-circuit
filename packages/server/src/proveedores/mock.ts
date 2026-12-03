@@ -35,7 +35,7 @@ export const USO_SIMULADO: UsoTokens = { tokens_entrada: 1800, tokens_salida: 30
 
 export type Fixture =
   | { tipo: "ok"; observacion: ObservacionModelo; uso?: UsoTokens | null }
-  | { tipo: "crudo"; contenido: unknown; uso?: UsoTokens | null }
+  | { tipo: "crudo"; contenido: unknown; uso?: UsoTokens | null; metadatos?: Record<string, unknown> }
   | { tipo: "error"; clase: ErrorProveedor["clase"]; uso?: UsoTokens | null }
   | { tipo: "colgado" };
 
@@ -61,7 +61,7 @@ export class MockProvider implements ModelProvider {
       case "ok":
         return { contenido: JSON.parse(JSON.stringify(f.observacion)), uso: f.uso === undefined ? USO_SIMULADO : f.uso };
       case "crudo":
-        return { contenido: f.contenido, uso: f.uso === undefined ? USO_SIMULADO : f.uso };
+        return { contenido: f.contenido, uso: f.uso === undefined ? USO_SIMULADO : f.uso, ...(f.metadatos ? { metadatos: f.metadatos } : {}) };
       case "error":
         throw new ErrorProveedor(f.clase, `error simulado (${f.clase})`, f.uso ?? null);
       case "colgado":

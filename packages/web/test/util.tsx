@@ -24,6 +24,8 @@ export function resultado(estado: IdentificationResult["estado"], extra: Partial
     candidatos_descartados: [],
     observaciones: [],
     evidencias: [],
+    accesorios: [],
+    posible_cambio_de_placa: false,
     datos_pendientes: [],
     hallazgos: [],
     contradicciones: [],

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  AccesorioAgrupado,
   AdvertenciaImagen,
   AtributoComparable,
   AtributoContrato,
@@ -42,11 +43,52 @@ export interface ResultadoComparacion {
   hallazgos: Hallazgo[];
   contradicciones: Contradiccion[];
   evidencias: EvidenciaAfirmada[];
+  accesorios: AccesorioAgrupado[];
   datos_pendientes: string[];
   advertencias_imagen: AdvertenciaImagen[];
   evidencia_solicitada: EvidenciaSolicitada | null;
-  /** true si hay un conflicto de identidad entre al menos dos candidatos definidos (§8.1). */
+  /**
+   * true solo si Gemini Decision puede arbitrar: exactamente dos candidatos con propuestas realmente
+   * contradictorias entre modelos sobre la misma fotografía, sin indicios de placas distintas.
+   */
   conflicto_identidad: boolean;
+  /** Fotografías en las que ambos candidatos fueron propuestos (las únicas que se envían al arbitraje). */
+  imagenes_conflicto: string[];
+  /** Identidades incompatibles entre fotografías distintas: pueden ser placas diferentes. */
+  posible_cambio_de_placa: boolean;
+}
+
+function agruparEvidencias(obs: readonly ObservacionRegistrada[]): EvidenciaAfirmada[] {
+  const grupos = new Map<string, EvidenciaAfirmada>();
+  for (const o of obs) {
+    for (const e of o.observacion.evidencia_visual) {
+      const clave = compactar(e.rasgo);
+      if (!clave) continue;
+      const p = { modelo: o.modelo, imagen_id: o.imagen_id };
+      const g = grupos.get(clave);
+      if (!g) grupos.set(clave, { rasgo: e.rasgo, ubicacion: e.ubicacion, procedencias: [p], origen: "afirmada_por_modelo" });
+      else {
+        if (!g.procedencias.some((x) => x.modelo === p.modelo && x.imagen_id === p.imagen_id)) g.procedencias.push(p);
+        g.ubicacion ??= e.ubicacion;
+      }
+    }
+  }
+  return [...grupos.values()];
+}
+
+function agruparAccesorios(obs: readonly ObservacionRegistrada[]): AccesorioAgrupado[] {
+  const grupos = new Map<string, AccesorioAgrupado>();
+  for (const o of obs) {
+    for (const nombre of o.observacion.accesorios_visibles) {
+      const clave = compactar(nombre);
+      if (!clave) continue;
+      const p = { modelo: o.modelo, imagen_id: o.imagen_id };
+      const g = grupos.get(clave);
+      if (!g) grupos.set(clave, { nombre, procedencias: [p] });
+      else if (!g.procedencias.some((x) => x.modelo === p.modelo && x.imagen_id === p.imagen_id)) g.procedencias.push(p);
+    }
+  }
+  return [...grupos.values()];
 }
 
 const ATRIBUTOS_CANDIDATO: readonly (keyof AtributosCandidato)[] = [
@@ -98,15 +140,9 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
   const obs = ordenarObservaciones(entrada.observaciones);
   const atributosComparables: AtributoComparable[] = [...cfg.atributos_identidad, ...cfg.atributos_refinamiento];
 
-  const evidencias: EvidenciaAfirmada[] = obs.flatMap((o) =>
-    o.observacion.evidencia_visual.map((e) => ({
-      rasgo: e.rasgo,
-      ubicacion: e.ubicacion,
-      modelo: o.modelo,
-      imagen_id: o.imagen_id,
-      origen: "afirmada_por_modelo" as const,
-    })),
-  );
+  const clasificacion = cfg.atributos_clasificacion as readonly string[];
+  const evidencias = agruparEvidencias(obs);
+  const accesorios = agruparAccesorios(obs);
   const advertencias_imagen: AdvertenciaImagen[] = obs.flatMap((o) =>
     o.observacion.advertencias_imagen.map((a) => ({ imagen_id: o.imagen_id, modelo: o.modelo, tipo: a.tipo, descripcion: a.descripcion })),
   );
@@ -145,6 +181,7 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
   const estados = [...presenciaPorImagen.values()];
   const base = {
     evidencias,
+    accesorios,
     advertencias_imagen,
     hallazgos,
     contradicciones,
@@ -152,6 +189,8 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
     identidad: null,
     datos_pendientes: [] as string[],
     conflicto_identidad: false,
+    imagenes_conflicto: [] as string[],
+    posible_cambio_de_placa: false,
   };
   if (estados.length > 0 && estados.every((e) => e === "sin_placa")) {
     return { ...base, estado: "sin_placa", evidencia_solicitada: { codigo: "foto_completa_cenital", atributo: null } };
@@ -210,7 +249,11 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
         }
       }
     }
-    if (hayDistinto) {
+    if (clasificacion.includes(atributo)) {
+      // Nomenclatura o clasificación (p. ej. familia): se informa, pero no es una contradicción real
+      // ni bloquea la identificación ni se arbitra.
+      hallazgos.push({ tipo: hayDistinto ? "diferencia_de_clasificacion" : "equivalencia_no_demostrada", atributo, valores });
+    } else if (hayDistinto) {
       atributosConConflicto.push(atributo);
       contradicciones.push({
         id: idEstable("ct", [atributo, valores]),
@@ -269,7 +312,7 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
       revision_hardware: o.observacion.revision_hardware,
     };
     const compatible = borradores.find((b) =>
-      ATRIBUTOS_CANDIDATO.every((a) => {
+      ATRIBUTOS_CANDIDATO.filter((a) => !clasificacion.includes(a)).every((a) => {
         const x = b.atributos[a];
         const y = propio[a];
         return x === null || y === null || compactar(x) === compactar(y);
@@ -290,6 +333,13 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
 
   const resultadoBase = { ...base, candidatos, hallazgos, contradicciones };
 
+  const conflictosIdentidad = contradicciones.filter(
+    (c) => c.nivel === "identidad" && (c.tipo === "entre_modelos" || c.tipo === "entre_imagenes"),
+  );
+  const entreImagenes = conflictosIdentidad.filter((c) => c.tipo === "entre_imagenes");
+  const entreModelos = conflictosIdentidad.filter((c) => c.tipo === "entre_modelos");
+  const posibleCambio = entreImagenes.length > 0;
+
   if (candidatos.length === 0) {
     return {
       ...resultadoBase,
@@ -299,17 +349,26 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
   }
 
   // 4. Estado (§6.4 paso 3), una vez calculados todos los hallazgos.
-  const conflictoIdentidad = contradicciones.some(
-    (c) => c.nivel === "identidad" && (c.tipo === "entre_modelos" || c.tipo === "entre_imagenes"),
-  );
-  if (conflictoIdentidad) {
+  if (conflictosIdentidad.length > 0) {
     const atributo = atributosConConflicto.find((a) => nivelDe(cfg, a) === "identidad") ?? null;
+    // Arbitraje (Gemini Decision) solo si hay EXACTAMENTE dos candidatos, la contradicción es entre
+    // modelos y ambos fueron propuestos sobre una misma fotografía, y no hay indicios de placas distintas.
+    // Un solo candidato (el otro modelo no pudo identificar) o identidades de fotografías distintas
+    // no se arbitran.
+    let imagenesConflicto: string[] = [];
+    if (entreModelos.length > 0 && !posibleCambio && candidatos.length === 2) {
+      const enPrimero = new Set(candidatos[0]!.fuentes.map((f) => f.imagen_id));
+      imagenesConflicto = [...new Set(candidatos[1]!.fuentes.map((f) => f.imagen_id).filter((i) => enPrimero.has(i)))].sort();
+    }
     return {
       ...resultadoBase,
       estado: "ambigua",
       identidad: null,
-      conflicto_identidad: candidatos.length >= 2,
-      evidencia_solicitada: { codigo: "zona_atributo", atributo },
+      conflicto_identidad: imagenesConflicto.length > 0,
+      imagenes_conflicto: imagenesConflicto,
+      posible_cambio_de_placa: posibleCambio,
+      // Ante un posible cambio de placa no se piden más fotos: se ofrece analizar la nueva por separado.
+      evidencia_solicitada: posibleCambio ? null : { codigo: "zona_atributo", atributo },
     };
   }
 
@@ -323,7 +382,9 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
   };
   const datos_pendientes = ATRIBUTOS_CANDIDATO.filter((a) => identidad[a] === null);
 
-  const dudaIdentidad = utiles.flatMap((o) => o.observacion.datos_dudosos).find((d) => nivelDe(cfg, d.atributo) === "identidad");
+  const dudaIdentidad = utiles
+    .flatMap((o) => o.observacion.datos_dudosos)
+    .find((d) => nivelDe(cfg, d.atributo) === "identidad" && !clasificacion.includes(d.atributo ?? ""));
   const declaradaRelevante = contradicciones.find(
     (c) => c.tipo === "declarada_por_modelo" && (c.nivel === "identidad" || c.nivel === "refinamiento"),
   );

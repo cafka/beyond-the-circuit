@@ -64,14 +64,48 @@ describe("orquestador (tarea 7)", () => {
     expect(cd.costo_calculado_con_usage_usd).toBeCloseTo((cd.tokens_entrada! * 0.1) / 1_000_000, 15);
   });
 
-  it("Decision con «ninguna»: se mantiene ambigua y se pide evidencia", async () => {
-    const m = montar({ a: () => ok(), b: () => ok(placa({ modelo_comercial: "Placa Demo X2" })), decision: () => ({ tipo: "elegir", clave: "a0_ninguna" }) });
+  it("Decision con empate exacto: no es una selección; se mantiene ambigua y se pide evidencia", async () => {
+    const m = montar({ a: () => ok(), b: () => ok(placa({ modelo_comercial: "Placa Demo X2" })), decision: () => ({ tipo: "empate", claves: ["c1", "c2"] }) });
     await m.ronda();
     const r = m.sesion.resultado!;
     expect(r.estado).toBe("ambigua");
-    expect(r.arbitraje).toEqual({ seleccion: "ninguna" });
+    expect(r.arbitraje).toBeNull();
     expect(r.identidad).toBeNull();
+    expect(r.motivos_parciales).toContain("arbitraje_no_disponible");
     expect(r.evidencia_solicitada).toMatchObject({ codigo: "zona_atributo", atributo: "modelo_comercial" });
+    // la pregunta solo ofreció las dos alternativas
+    expect(Object.keys(m.dec.llamadas[0]!.criterios).sort()).toEqual(["c1", "c2"]);
+  });
+
+  it("un modelo aporta candidato razonable y el otro no puede identificarlo: no se invoca Decision", async () => {
+    const m = montar({ a: () => ok(), b: () => ok(obs({ fabricante: "Ejemplo Labs" })) });
+    await m.ronda();
+    expect(m.dec.llamadas).toHaveLength(0);
+    expect(m.sesion.resultado!.estado).toBe("provisional");
+    expect(m.sesion.resultado!.arbitraje).toBeNull();
+  });
+
+  it("diferencia de familia (clasificación) con el mismo modelo: no es contradicción ni dispara Decision", async () => {
+    const m = montar({ a: () => ok(placa({ familia: "Dev Board" })), b: () => ok(placa({ familia: "Demo" })) });
+    await m.ronda();
+    const r = m.sesion.resultado!;
+    expect(m.dec.llamadas).toHaveLength(0);
+    expect(r.contradicciones).toHaveLength(0);
+    expect(r.hallazgos).toContainEqual(expect.objectContaining({ tipo: "diferencia_de_clasificacion", atributo: "familia" }));
+    expect(r.estado).not.toBe("ambigua");
+  });
+
+  it("tres candidatos distintos: no se invoca Decision (solo se arbitra entre exactamente dos)", async () => {
+    const m = montar({
+      a: (ronda) => ok(placa({ modelo_comercial: ["", "Placa Demo X1", "Placa Demo X2", "Placa Demo X3"][ronda]! })),
+      b: (ronda) => ok(placa({ modelo_comercial: ["", "Placa Demo X1", "Placa Demo X2", "Placa Demo X3"][ronda]! })),
+    });
+    await m.ronda();
+    await m.ronda();
+    await m.ronda();
+    expect(m.dec.llamadas).toHaveLength(0);
+    expect(m.sesion.resultado!.estado).toBe("ambigua");
+    expect(m.sesion.resultado!.posible_cambio_de_placa).toBe(true);
   });
 
   it("Decision sin respuesta utilizable: ambigua tras reintentos acotados", async () => {
@@ -205,10 +239,45 @@ describe("orquestador (tarea 7)", () => {
     expect(m.pa.llamadas.map((l) => l.imagen.id)).toEqual(["img1", "img2"]);
     expect(Object.keys(m.pa.llamadas[1]!).sort()).toEqual(["idioma", "imagen", "ronda", "signal"]);
     expect(m.orq.prompt(m.sesion)).not.toMatch(/Placa Demo/);
-    // integración: contradicción entre imágenes y arbitraje con ambas imágenes
+    // integración: contradicción entre imágenes = posible cambio de placa; no se arbitra entre fotos distintas
     expect(r.contradicciones.find((c) => c.atributo === "modelo_comercial")?.tipo).toBe("entre_imagenes");
-    expect(m.dec.llamadas[0]!.imagenes.map((i) => i.id).sort()).toEqual(["img1", "img2"]);
+    expect(r.posible_cambio_de_placa).toBe(true);
+    expect(r.estado).toBe("ambigua");
+    expect(r.arbitraje).toBeNull();
+    expect(r.evidencia_solicitada).toBeNull();
+    expect(m.dec.llamadas).toHaveLength(0);
     expect(r.observaciones).toHaveLength(4);
+  });
+
+  it("separar la última foto: sesión nueva con sus respuestas, sin consultas nuevas ni arbitraje", async () => {
+    const m = montar({ a: (ronda) => ok(placa({ modelo_comercial: ronda === 1 ? "Placa Demo X1" : "Placa Demo X2" })), b: (ronda) => ok(placa({ modelo_comercial: ronda === 1 ? "Placa Demo X1" : "Placa Demo X2" })) });
+    await m.ronda();
+    await m.ronda();
+    const llamadasAntes = m.pa.llamadas.length + m.pb.llamadas.length;
+    const nueva = m.orq.separarUltimaImagen(m.sesion, "s2", 1000)!;
+    expect(nueva).not.toBeNull();
+    expect(m.pa.llamadas.length + m.pb.llamadas.length).toBe(llamadasAntes);
+    expect(m.dec.llamadas).toHaveLength(0);
+    expect(nueva.resultado!.observaciones.map((o) => o.observacion.modelo_comercial)).toEqual(["Placa Demo X2", "Placa Demo X2"]);
+    expect(nueva.resultado!.estado).toBe("candidata_consistente");
+    expect(nueva.resultado!.posible_cambio_de_placa).toBe(false);
+    expect(nueva.resultado!.consultas).toHaveLength(2);
+    const vieja = m.sesion.resultado!;
+    expect(vieja.observaciones.map((o) => o.observacion.modelo_comercial)).toEqual(["Placa Demo X1", "Placa Demo X1"]);
+    expect(vieja.estado).toBe("candidata_consistente");
+    expect(vieja.posible_cambio_de_placa).toBe(false);
+    expect(m.sesion.imagenes).toHaveLength(1);
+    // con una sola foto no hay nada que separar
+    expect(m.orq.separarUltimaImagen(m.sesion, "s3", 1000)).toBeNull();
+  });
+
+  it("al alcanzar el máximo de fotos no se solicitan más", async () => {
+    const m = montar({ a: () => ok(obs({ fabricante: "Ejemplo Labs" })), b: () => ok(obs({ fabricante: "Ejemplo Labs" })), config: (c) => (c.rondas_maximas = 2) });
+    await m.ronda();
+    expect(m.sesion.resultado!.evidencia_solicitada).not.toBeNull();
+    await m.ronda();
+    expect(m.sesion.resultado!.rondas_agotadas).toBe(true);
+    expect(m.sesion.resultado!.evidencia_solicitada).toBeNull();
   });
 
   it("los textos se solicitan en el idioma de la sesión", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+﻿import { describe, expect, it, vi } from "vitest";
 import { LIMITES_IMAGEN_POR_DEFECTO } from "@btc/shared";
 import { validarImagenLocal } from "../src/validacion";
 import { decodificadorFijo, png } from "./util";
@@ -21,7 +21,7 @@ describe("LocalImageValidator (tarea 10.2)", () => {
     expect(await validarImagenLocal(new Blob([]), lim, decodificadorFijo())).toEqual({ ok: false, codigo: "imagen_vacia" });
     expect(await validarImagenLocal(new Blob([png() as BlobPart]), { ...lim, maxBytes: 10 }, decodificadorFijo())).toEqual({ ok: false, codigo: "imagen_demasiado_grande" });
     expect(await validarImagenLocal(new Blob([png() as BlobPart]), lim, async () => null)).toEqual({ ok: false, codigo: "no_decodificable" });
-    expect(await validarImagenLocal(new Blob([png() as BlobPart]), lim, decodificadorFijo(320, 240))).toEqual({ ok: false, codigo: "resolucion_insuficiente" });
+    expect(await validarImagenLocal(new Blob([png() as BlobPart]), lim, decodificadorFijo(100, 100))).toEqual({ ok: false, codigo: "resolucion_insuficiente" });
   });
 
   it("no decodifica un archivo con formato no admitido (es determinista y barato)", async () => {

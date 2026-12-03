@@ -33,6 +33,11 @@ export const ESCENARIOS: Record<string, Escenario> = {
     r === 1
       ? { a: ok(base(i)), b: ok(base(i, { modelo_comercial: "Placa Demo X2" })) }
       : { a: ok(base(i)), b: ok(base(i)) },
+  // La segunda foto corresponde a otra placa: ambos modelos coinciden entre sí pero no con la foto anterior.
+  otra_placa: (r, i) =>
+    r === 1
+      ? { a: ok(base(i)), b: ok(base(i)) }
+      : { a: ok(base(i, { modelo_comercial: "Placa Demo Z9" })), b: ok(base(i, { modelo_comercial: "Placa Demo Z9" })) },
   posible_alias: (_r, i) => ({ a: ok(base(i)), b: ok(base(i, { modelo_comercial: "Placa Demo X1 Pro" })) }),
   con_disipador: (_r, i) => {
     const o = base(i, {

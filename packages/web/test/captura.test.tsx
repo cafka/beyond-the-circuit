@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+﻿import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LIMITES_IMAGEN_POR_DEFECTO } from "@btc/shared";
@@ -69,7 +69,7 @@ describe("CaptureView (tarea 10.3)", () => {
     const onImagen = vi.fn();
     renderCon(<CaptureView limites={lim} onImagen={onImagen} seguro medios={undefined} decodificar={decodificadorFijo(100, 100)} />);
     await userEvent.upload(screen.getByTestId("entrada-archivo"), new File([png(100, 100) as BlobPart], "chica.png", { type: "image/png" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/lado menor debe tener al menos 256 píxeles y el lado mayor al menos 480/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/lado menor debe tener al menos 128 píxeles y el lado mayor al menos 128/);
     expect(onImagen).not.toHaveBeenCalled();
   });
 

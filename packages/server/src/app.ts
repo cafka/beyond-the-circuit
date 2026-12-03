@@ -221,6 +221,27 @@ export async function crearApp(d: DependenciasApp): Promise<FastifyInstance> {
     ),
   );
 
+  // Separa la última foto en una identificación nueva reutilizando las respuestas ya obtenidas (sin consultas).
+  app.post<{ Params: { id: string } }>("/api/identifications/:id/separar", async (req, reply) => {
+    const id = req.params.id;
+    const r = await cerrar(id, async () => {
+      registro.info("solicitud", { ruta: "POST /api/identifications/:id/separar", modo: d.modo }, id);
+      const sesion = store.get(id);
+      if (!sesion || !sesion.resultado) return { status: 404, body: error("sesion_inexistente") };
+      if (sesion.en_curso) return { status: 409, body: error("ronda_en_curso", { id }) };
+      if (!sesion.resultado.posible_cambio_de_placa || sesion.imagenes.length < 2) {
+        return { status: 409, body: error("separacion_no_aplicable", { id }) };
+      }
+      if (!store.hayLugar()) return { status: 429, body: error("demasiadas_sesiones") };
+      const nueva = d.orquestador.separarUltimaImagen(sesion, randomUUID(), ahora());
+      if (!nueva || !nueva.resultado) return { status: 409, body: error("separacion_no_aplicable", { id }) };
+      store.agregar(nueva);
+      sesion.ultimo_acceso_ms = ahora();
+      return { status: 201, body: { nueva: nueva.resultado, anterior: sesion.resultado } };
+    });
+    return reply.code(r.status).send(r.body);
+  });
+
   app.get<{ Params: { id: string } }>("/api/identifications/:id", async (req, reply) => {
     const sesion = store.get(req.params.id);
     if (!sesion || !sesion.resultado) return reply.code(404).send(error("sesion_inexistente"));

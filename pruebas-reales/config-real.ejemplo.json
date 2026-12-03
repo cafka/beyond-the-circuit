@@ -16,8 +16,8 @@
   "imagen": {
     "formatos": ["image/jpeg", "image/png", "image/webp"],
     "maxBytes": 8388608,
-    "minLadoMenor": 256,
-    "minLadoMayor": 480,
+    "minLadoMenor": 128,
+    "minLadoMayor": 128,
     "recomendadoLadoMenor": 480,
     "recomendadoLadoMayor": 640
   },
@@ -25,7 +25,7 @@
   "tokens": {
     "entrada_max_texto": 3000,
     "entrada_max_por_imagen": 3000,
-    "salida_max": 1024,
+    "salida_max": 2048,
     "razonamiento_max": 1024,
     "decision_texto_max": 1000,
     "decision_max_por_imagen": 3000
@@ -43,6 +43,7 @@
   "comparacion": {
     "atributos_identidad": ["fabricante", "familia", "modelo_comercial", "variante_fisica"],
     "atributos_refinamiento": ["sku", "revision_hardware"],
+    "atributos_clasificacion": ["familia"],
     "candidato_minimo": ["modelo_comercial"]
   },
   "decision": { "resolucion": "low" },

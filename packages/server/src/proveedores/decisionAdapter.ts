@@ -3,15 +3,18 @@ import type { RespuestaDecisionNativa, UsoTokens } from "./tipos";
 
 /**
  * Adaptador de Gemini Decision (design.md §8.3, §8.4).
- * - Una sola pregunta `choice`.
- * - Claves deterministas: `a0_ninguna` (comodín) y `c1`, `c2`, … La API ordena las claves
- *   alfabéticamente y un empate exacto lo gana la primera: `a0_ninguna` queda primera, de
- *   modo que un empate cae en «ninguna», el resultado conservador.
- * - `probabilities` y `confidence` se descartan al normalizar: no intervienen en la aceptación.
+ * - Una sola pregunta `choice` con EXACTAMENTE dos opciones: los dos candidatos en conflicto sobre la
+ *   misma placa. No existe la opción «ninguna de las anteriores»: si el arbitraje no puede resolver,
+ *   la identificación queda `ambigua`.
+ * - Claves deterministas `c1` y `c2`, asignadas por el id del candidato, no por el orden de llegada.
+ * - `probabilities` y `confidence` no se usan como criterio de aceptación. Única excepción, de
+ *   naturaleza distinta: un empate exacto entre las dos opciones no es una selección (la API
+ *   desempata por clave alfabética, lo que favorecería arbitrariamente a `c1`), y se trata como no
+ *   utilizable.
+ * - La selección es provisional: requiere verificación documental posterior.
  */
 
 export const PREGUNTA_ID = "identidad";
-export const CLAVE_NINGUNA = "a0_ninguna";
 
 export interface PreguntaDecision {
   instrucciones: string;
@@ -21,7 +24,7 @@ export interface PreguntaDecision {
 }
 
 export type ResultadoDecision =
-  | { utilizable: true; seleccion: string | "ninguna"; uso: UsoTokens }
+  | { utilizable: true; seleccion: string; uso: UsoTokens }
   | { utilizable: false; motivo: string; uso: UsoTokens | null };
 
 function describir(c: Candidato): string {
@@ -35,11 +38,10 @@ function describir(c: Candidato): string {
 }
 
 export function construirPreguntaDecision(candidatos: readonly Candidato[]): PreguntaDecision {
+  if (candidatos.length !== 2) throw new Error(`El arbitraje requiere exactamente dos candidatos (recibió ${candidatos.length}).`);
   // Orden determinista: por id de candidato (ya asignado de forma estable por el comparador).
   const ordenados = [...candidatos].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
-  const criterios: Record<string, string> = {
-    [CLAVE_NINGUNA]: "None of the alternatives describes the board in the image.",
-  };
+  const criterios: Record<string, string> = {};
   const mapa: Record<string, string> = {};
   ordenados.forEach((c, i) => {
     const clave = `c${i + 1}`;
@@ -47,7 +49,7 @@ export function construirPreguntaDecision(candidatos: readonly Candidato[]): Pre
     mapa[clave] = c.id;
   });
   return {
-    instrucciones: "Which alternative describes the electronic board shown in the image or images?",
+    instrucciones: "Which of the two alternatives describes the electronic board shown in the image?",
     criterios,
     mapa,
   };
@@ -75,8 +77,13 @@ export function normalizarDecision(r: RespuestaDecisionNativa, pregunta: Pregunt
     return { utilizable: false, motivo: "sin_choice", uso };
   }
   const usoFinal: UsoTokens = uso ?? { tokens_entrada: null, tokens_salida: 0, por_modalidad: null, costo_informado_usd: null };
-  if (respuesta.choice === CLAVE_NINGUNA) return { utilizable: true, seleccion: "ninguna", uso: usoFinal };
   const id = pregunta.mapa[respuesta.choice];
   if (!id) return { utilizable: false, motivo: "clave_desconocida", uso };
+  // Empate exacto: no es una selección. No se compara contra ningún umbral de confianza.
+  const p = respuesta.probabilities;
+  const claves = Object.keys(pregunta.mapa);
+  if (p && claves.length === 2 && typeof p[claves[0]!] === "number" && typeof p[claves[1]!] === "number" && p[claves[0]!] === p[claves[1]!]) {
+    return { utilizable: false, motivo: "empate_exacto", uso };
+  }
   return { utilizable: true, seleccion: id, uso: usoFinal };
 }

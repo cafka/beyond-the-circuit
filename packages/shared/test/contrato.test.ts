@@ -136,15 +136,14 @@ describe("validación básica de imagen", () => {
     expect(validarImagenBasica(jpeg, null, lim)).toEqual({ ok: false, codigo: "no_decodificable" });
   });
 
-  it("mínimo por defecto 256 × 480 por lado, en cualquier orientación", () => {
+  it("mínimo por defecto 128 × 128 por lado, en cualquier orientación", () => {
     const lim = LIMITES_IMAGEN_POR_DEFECTO;
-    expect(lim).toMatchObject({ minLadoMenor: 256, minLadoMayor: 480, recomendadoLadoMenor: 480, recomendadoLadoMayor: 640 });
+    expect(lim).toMatchObject({ minLadoMenor: 128, minLadoMayor: 128, recomendadoLadoMenor: 480, recomendadoLadoMayor: 640 });
+    expect(validarImagenBasica(jpeg, { ancho: 128, alto: 128 }, lim).ok).toBe(true);
     expect(validarImagenBasica(jpeg, { ancho: 480, alto: 256 }, lim).ok).toBe(true);
-    expect(validarImagenBasica(jpeg, { ancho: 256, alto: 480 }, lim).ok).toBe(true);
     expect(validarImagenBasica(jpeg, { ancho: 261, alto: 575 }, lim).ok).toBe(true);
-    expect(validarImagenBasica(jpeg, { ancho: 255, alto: 600 }, lim)).toEqual({ ok: false, codigo: "resolucion_insuficiente" });
-    expect(validarImagenBasica(jpeg, { ancho: 479, alto: 300 }, lim)).toEqual({ ok: false, codigo: "resolucion_insuficiente" });
-    expect(validarImagenBasica(jpeg, { ancho: 300, alto: 479 }, lim)).toEqual({ ok: false, codigo: "resolucion_insuficiente" });
+    expect(validarImagenBasica(jpeg, { ancho: 127, alto: 600 }, lim)).toEqual({ ok: false, codigo: "resolucion_insuficiente" });
+    expect(validarImagenBasica(jpeg, { ancho: 600, alto: 127 }, lim)).toEqual({ ok: false, codigo: "resolucion_insuficiente" });
   });
 
   it("por debajo del recomendado (640 × 480) se acepta con advertencia; desde el recomendado, sin advertencia", () => {

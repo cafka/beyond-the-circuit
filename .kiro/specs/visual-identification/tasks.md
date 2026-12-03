@@ -103,6 +103,22 @@ Decisiones menores que este plan propone y que la aprobación de Tasks confirmar
   - [ ] 12.4 Informe con modelo, tokens, costos estimado y calculado, y resultados por caso, sin presentar los resultados simulados como validación real
   - _Requisitos: 3.1, 3.2, 3.6, 5.3, 7.1, 7.5, 7.9, 8.4, 8.7_
 
+- [x] 13. Refinamiento a partir de las pruebas reales (3 de diciembre de 2026)
+  - [x] 13.1 Configuración validada: resolución mínima 128 × 128, recomendada 640 × 480, `salida_max` 2048 y `razonamiento_max` 1024 (valores por defecto, plantilla de configuración, documentación y pruebas)
+    - _Requisitos: 1.4, 2.1, 3.8_
+  - [x] 13.2 Comparador: atributos de clasificación configurables (`familia`), agrupación de evidencias con procedencia, accesorios separados y `posible_cambio_de_placa`
+    - _Requisitos: 4.14, 6.8, 6.9, 5.11_
+  - [x] 13.3 Gemini Decision con exactamente dos opciones, sin «ninguna de las anteriores»; condiciones de invocación (mismo conflicto sobre la misma foto); empate exacto no utilizable
+    - _Requisitos: 5.1, 5.2, 5.4, 5.5_
+  - [x] 13.4 Sesiones independientes, botones «Agregar foto de esta misma placa» e «Identificar otra placa» (es/en), endpoint `separar` que reutiliza respuestas sin consultas nuevas, y sin solicitar más fotos al alcanzar el máximo
+    - _Requisitos: 5.5, 5.10, 5.11, 5.12_
+  - [x] 13.5 Prompt: transcripción literal frente a inferencia de identidad, sin inventar SKU, revisiones ni códigos, y accesorios solo en `accesorios_visibles`
+    - _Requisitos: 3.15, 3.16_
+  - [x] 13.6 Diagnóstico: `finishReason`, motivo y detalle del JSON inválido, y solicitudes intentadas frente a facturadas en el control de llamadas
+    - _Requisitos: 7.10, 7.11_
+  - [x] 13.7 Pruebas: se actualizaron solo las expectativas afectadas, se agregaron regresiones y se reutilizaron las respuestas reales registradas (`test/fixtures/respuestas-reales.json`) sin inferencias nuevas
+    - _Requisitos: 8.6_
+
 ## Pendientes que bloquean tareas
 
 - Tarea 12: autorización de la usuaria, presupuesto global, número de llamadas, cuenta de pago y conjunto de fotografías.
@@ -121,3 +137,5 @@ Ajustes operativos aprobados e incorporados:
 Resultado de las comprobaciones finales: `npm run typecheck` sin errores; `npm test` 138 pruebas (shared 9, server 100, web 29); `npm run e2e` 13 pruebas. Todas aprobadas.
 
 Actualización posterior: resolución mínima 256 × 480 por lado (recomendada 640 × 480, con advertencia); registro estructurado en `logs/`; corrección del rechazo HTTP 400 del esquema de respuesta («too many states»). El punto de control de cada tarea se ejecuta con `scripts\punto-control.ps1` (también desde el hook `PostTaskExec`). Validación vigente: 177 pruebas aprobadas.
+
+Refinamiento (tarea 13): validación vigente de 217 pruebas aprobadas (shared 14, server 153, web 36, e2e 14), sin inferencias reales. El diario de llamadas reales y el presupuesto se conservan.

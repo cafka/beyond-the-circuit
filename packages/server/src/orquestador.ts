@@ -13,7 +13,7 @@ import { construirPromptIdentificacion } from "./proveedores/prompt";
 import { ErrorProveedor, type DecisionPort, type ModelProvider, type UsoTokens } from "./proveedores/tipos";
 import { validarRespuesta } from "./proveedores/validador";
 import { RegistroNulo, type Registro } from "./registro/registro";
-import type { ImagenSesion, Sesion } from "./sesion";
+import { crearSesion, type ImagenSesion, type Sesion } from "./sesion";
 
 export interface DependenciasOrquestador {
   config: Config;
@@ -59,6 +59,8 @@ export class Orquestador {
         estado: cmp.estado,
         candidatos: cmp.candidatos.length,
         conflicto_identidad: cmp.conflicto_identidad,
+        imagenes_conflicto: cmp.imagenes_conflicto,
+        posible_cambio_de_placa: cmp.posible_cambio_de_placa,
         identidad: cmp.identidad,
         datos_pendientes: cmp.datos_pendientes,
         contradicciones: cmp.contradicciones.map((c) => ({
@@ -201,8 +203,13 @@ export class Orquestador {
   /** Gemini Decision: solo con conflicto de identidad entre al menos dos candidatos (§8.1). */
   private async arbitrar(sesion: Sesion, cmp: ResultadoComparacion): Promise<IdentificationResult> {
     const cfg = this.d.config;
-    this.registro.info("decision_invocada", { motivo: "conflicto de identidad entre candidatos", candidatos: cmp.candidatos.length }, sesion.id);
-    const idsImagenes = new Set(cmp.candidatos.flatMap((c) => c.fuentes.map((f) => f.imagen_id)));
+    this.registro.info(
+      "decision_invocada",
+      { motivo: "dos candidatos contradictorios entre modelos sobre la misma fotografía", candidatos: cmp.candidatos.length, imagenes: cmp.imagenes_conflicto },
+      sesion.id,
+    );
+    // Solo las fotografías en las que ambos candidatos fueron propuestos (nunca fotografías de otras placas).
+    const idsImagenes = new Set(cmp.imagenes_conflicto);
     const imagenes = sesion.imagenes.filter((i) => idsImagenes.has(i.id));
     const pregunta = construirPreguntaDecision(cmp.candidatos);
     const modelo = this.d.decision.modelo;
@@ -296,10 +303,7 @@ export class Orquestador {
   }
 
   private aplicarArbitraje(sesion: Sesion, cmp: ResultadoComparacion, seleccion: string): IdentificationResult {
-    if (seleccion === "ninguna") {
-      // El arbitraje no resolvió: se mantiene `ambigua` y se pide evidencia adicional.
-      return this.construirResultado(sesion, cmp, { seleccion: "ninguna" });
-    }
+    // La selección del arbitraje es siempre PROVISIONAL: requiere verificación documental posterior.
     const elegido = cmp.candidatos.find((c) => c.id === seleccion)!;
     const descartados = cmp.candidatos
       .filter((c) => c.id !== seleccion)
@@ -378,6 +382,7 @@ export class Orquestador {
       const resp = await p.identificar(solicitud);
       this.registro.diag("respuesta_original", { modelo: p.modelo, intento, contenido: resp.contenido, metadatos: resp.metadatos ?? null }, sesion.id);
       const costo = this.costoConUso(p.modelo, resp.uso);
+      const finishReason = typeof resp.metadatos?.finishReason === "string" ? resp.metadatos.finishReason : null;
       const v = validarRespuesta(resp.contenido, cfg.contrato);
       if (!v.ok) {
         this.registro.warn(
@@ -386,16 +391,22 @@ export class Orquestador {
             modelo: p.modelo,
             intento,
             motivo: v.motivo,
+            detalle: v.detalle ?? null,
             errores: v.errores ?? [],
+            finish_reason: finishReason,
             metadatos: resp.metadatos ?? null,
             longitud_respuesta: typeof resp.contenido === "string" ? resp.contenido.length : null,
           },
           sesion.id,
         );
-        this.liquidarYRegistrar(sesion, reserva, "identificacion", [imagen.id], inicio, resp.uso, intento, { tipo: "respuesta_invalida", costo_con_usage_usd: costo }, "esquema_invalido");
+        this.liquidarYRegistrar(
+          sesion, reserva, "identificacion", [imagen.id], inicio, resp.uso, intento,
+          { tipo: "respuesta_invalida", costo_con_usage_usd: costo }, "esquema_invalido", null,
+          { finish_reason: finishReason, motivo_invalido: v.motivo, detalle_invalido: v.detalle ?? v.errores?.[0]?.causa ?? null },
+        );
         return { tipo: "fallo", reintentable: true, motivo: "error" };
       }
-      this.liquidarYRegistrar(sesion, reserva, "identificacion", [imagen.id], inicio, resp.uso, intento, { tipo: "exito", costo_con_usage_usd: costo }, "ok");
+      this.liquidarYRegistrar(sesion, reserva, "identificacion", [imagen.id], inicio, resp.uso, intento, { tipo: "exito", costo_con_usage_usd: costo }, "ok", null, { finish_reason: finishReason });
       this.registro.info(
         "observacion_modelo",
         {
@@ -454,8 +465,11 @@ export class Orquestador {
     desenlace: Desenlace,
     resultado: RegistroConsulta["resultado"],
     http_status: number | null = null,
+    extra: { finish_reason?: string | null; motivo_invalido?: string | null; detalle_invalido?: string | null } = {},
   ) {
     const cargado = this.d.presupuesto.liquidar(sesion.cuenta, reserva, desenlace);
+    // Solicitud intentada pero no facturable: rechazada antes de procesarse (liberada del control de llamadas).
+    const facturada = desenlace.tipo !== "rechazo_previo_confirmado";
     const conUsage = desenlace.tipo === "exito" || desenlace.tipo === "respuesta_invalida" ? desenlace.costo_con_usage_usd : null;
     const registro: RegistroConsulta = {
       modelo: reserva.modelo,
@@ -468,6 +482,8 @@ export class Orquestador {
       tokens_entrada: uso?.tokens_entrada ?? null,
       tokens_salida: uso?.tokens_salida ?? null,
       tokens_razonamiento: uso?.tokens_razonamiento ?? null,
+      finish_reason: extra.finish_reason ?? null,
+      facturada,
       tokens_por_modalidad: uso?.por_modalidad ?? null,
       costo_estimado_usd: reserva.estimado_usd,
       costo_calculado_con_usage_usd: conUsage,
@@ -484,6 +500,10 @@ export class Orquestador {
         intento: reintento,
         resultado: registro.resultado,
         desenlace: desenlace.tipo,
+        facturada,
+        finish_reason: extra.finish_reason ?? null,
+        motivo_invalido: extra.motivo_invalido ?? null,
+        detalle_invalido: extra.detalle_invalido ?? null,
         http_status,
         duracion_ms: registro.duracion_ms,
         tokens_entrada: registro.tokens_entrada,
@@ -539,6 +559,8 @@ export class Orquestador {
       candidatos_descartados: descartados,
       observaciones: sesion.observaciones,
       evidencias: cmp.evidencias,
+      accesorios: cmp.accesorios,
+      posible_cambio_de_placa: cmp.posible_cambio_de_placa,
       datos_pendientes: cmp.datos_pendientes,
       hallazgos: cmp.hallazgos,
       contradicciones: cmp.contradicciones,
@@ -547,8 +569,56 @@ export class Orquestador {
       advertencias_validacion: sesion.imagenes
         .filter((i) => i.bajo_recomendado && i.ancho !== undefined && i.alto !== undefined)
         .map((i) => ({ imagen_id: i.id, codigo: "resolucion_bajo_recomendada" as const, ancho: i.ancho!, alto: i.alto! })),
-      evidencia_solicitada: sinDatos ? { codigo: "foto_completa_cenital", atributo: null } : cmp.evidencia_solicitada,
+      // Al alcanzar el máximo de fotografías no se piden más.
+      evidencia_solicitada:
+        sesion.ronda >= this.d.config.rondas_maximas ? null : sinDatos ? { codigo: "foto_completa_cenital", atributo: null } : cmp.evidencia_solicitada,
       consultas: sesion.consultas,
     };
+  }
+
+  /**
+   * Separa la última fotografía en una identificación nueva, reutilizando las respuestas ya obtenidas.
+   * No realiza consultas ni arbitraje y no descarta ninguna identidad: la identificación original conserva
+   * sus demás fotografías y ambas se recalculan con el comparador.
+   */
+  separarUltimaImagen(sesion: Sesion, nuevoId: string, ahora_ms: number): Sesion | null {
+    if (sesion.imagenes.length < 2) return null;
+    const cfg = this.d.config;
+    const imagen = sesion.imagenes.reduce((a, b) => (b.ronda > a.ronda ? b : a));
+    const nueva = crearSesion({
+      id: nuevoId,
+      idioma: sesion.idioma,
+      ...(sesion.escenario ? { escenario: sesion.escenario } : {}),
+      ahora_ms,
+      max_usd: cfg.presupuesto_por_identificacion.max_usd,
+      max_inferencias: cfg.presupuesto_por_identificacion.max_inferencias,
+    });
+    const propias = (c: RegistroConsulta) => c.tipo === "identificacion" && c.imagen_ids.length === 1 && c.imagen_ids[0] === imagen.id;
+    const consultas = sesion.consultas.filter(propias);
+    const fallos = sesion.fallos.filter((f) => f.imagen_id === imagen.id);
+    const observaciones = sesion.observaciones.filter((o) => o.imagen_id === imagen.id);
+
+    sesion.imagenes = sesion.imagenes.filter((i) => i.id !== imagen.id);
+    sesion.bytes -= imagen.bytes.length;
+    sesion.ronda = sesion.imagenes.reduce((m, i) => Math.max(m, i.ronda), 0);
+    sesion.observaciones = sesion.observaciones.filter((o) => o.imagen_id !== imagen.id);
+    sesion.fallos = sesion.fallos.filter((f) => f.imagen_id !== imagen.id);
+    sesion.consultas = sesion.consultas.filter((c) => !propias(c));
+
+    nueva.imagenes.push({ ...imagen, ronda: 1 });
+    nueva.bytes = imagen.bytes.length;
+    nueva.ronda = 1;
+    nueva.observaciones = observaciones.map((o) => ({ ...o, ronda: 1 }));
+    nueva.fallos = fallos;
+    nueva.consultas = consultas.map((c) => ({ ...c, ronda: 1 }));
+    nueva.cuenta.comprometido_usd = consultas.reduce((s, c) => s + (c.costo_calculado_con_usage_usd ?? c.costo_estimado_usd), 0);
+    nueva.cuenta.inferencias = consultas.filter((c) => c.facturada !== false).length;
+    if (fallos.length > 0) nueva.motivos.add("proveedor_fallido");
+
+    sesion.resultado = this.construirResultado(sesion);
+    nueva.resultado = this.construirResultado(nueva);
+    this.registro.info("separacion", { origen: sesion.id, nueva: nuevoId, imagen_id: imagen.id, consultas_reutilizadas: consultas.length, consultas_nuevas: 0 }, sesion.id);
+    this.registro.info("separacion", { origen: sesion.id, nueva: nuevoId, imagen_id: imagen.id, consultas_reutilizadas: consultas.length, consultas_nuevas: 0 }, nuevoId);
+    return nueva;
   }
 }

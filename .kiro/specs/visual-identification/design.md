@@ -23,7 +23,7 @@ flowchart TD
   G -- sin candidato razonable --> H[Solicitar evidencia adicional]
   G -- sin conflicto de identidad --> S1[candidata_consistente o provisional]
   G -- conflicto de identidad con candidatos --> I[BudgetGuard + Gemini Decision vía adaptador]
-  I --> S2[provisional si elige candidato; ambigua si ninguna]
+  I --> S2[provisional si elige candidato; ambigua si no hay respuesta utilizable]
   S2 -- ambigua --> H
   R3 --> H
   H --> K[Nueva foto: análisis independiente]
@@ -106,7 +106,9 @@ interface IdentificationResult {
   datos_pendientes: string[];             // p. ej. "sku", "revision_hardware"
   hallazgos: Hallazgo[];                  // posibles equivalencias y advertencias (§6.2, §6.4)
   contradicciones: Contradiccion[];
-  arbitraje: { seleccion: string | "ninguna" } | null;
+  accesorios: { nombre: string; procedencias: { modelo: string; imagen_id: string }[] }[]; // no son componentes de la placa
+  posible_cambio_de_placa: boolean;       // Contradicción de identidad entre fotografías (§7)
+  arbitraje: { seleccion: string } | null; // id de uno de los dos candidatos en conflicto
   advertencias_imagen: string[];
   evidencia_solicitada?: { zona_o_rasgo: string; motivo: string };
   consultas: RegistroConsulta[];
@@ -150,6 +152,10 @@ Reglas de contrato:
 - **Idioma.** El prompt incluye el idioma elegido en la interfaz. Solo los textos libres (`rasgo`, `ubicacion`, `descripcion`, `componentes_dudosos`) se redactan en ese idioma, en la misma consulta y sin inferencia adicional de traducción. Los valores de atributos (fabricante, modelo, SKU, revisión), los identificadores técnicos y los códigos se transcriben tal como figuran, sin traducir. Los nombres de campos y enumeraciones del contrato no cambian con el idioma (Requisito 3.14).
 - Cada consulta analiza **una sola fotografía nueva**, sin identidades propuestas previamente (§7).
 - `evidencia_visual` es afirmación del modelo. Ningún dato queda verificado por haberlo devuelto una IA, ni por coincidir dos modelos. El resultado conserva `origen: "afirmada_por_modelo"` y la verificación corresponde al Módulo C.
+- **Prompt en dos tareas (Requisito 3.15).** *Transcripción literal*: solo lo impreso, serigrafiado o grabado, sin traducir, y sin inventar ni completar SKU, revisiones o códigos (`null` si no es visible). *Inferencia de identidad*: se permite proponer un `modelo_comercial` razonable por evidencia visual (disposición, conectores, marcas de chips, forma) aunque su nombre no figure en la placa; en ese caso la evidencia lleva el prefijo «Inferred:» y se agrega un `datos_dudosos` sobre `modelo_comercial` con su fundamento. Si la evidencia no alcanza, `modelo_comercial` es `null`. `familia` se pide como clasificación, sin copiar el nombre del modelo.
+- **Accesorios.** Disipadores, ventiladores, carcasas y cables se declaran solo en `accesorios_visibles` (Requisito 3.16); el comparador los agrupa en `accesorios` y no los mezcla con evidencia ni componentes de la placa.
+- **Evidencias agrupadas.** `evidencias` agrupa por (rasgo, ubicación) normalizados y conserva `procedencias: { modelo, imagen_id }[]`; la interfaz muestra «modelo, foto N» (Requisito 6.8).
+- **Límites de salida.** Con las pruebas reales se observó `finishReason: MAX_TOKENS` con `salida_max` 1024. Valores validados: `salida_max` 2048 y `razonamiento_max` 1024.
 
 ## 6. Comparación de observaciones
 
@@ -171,6 +177,8 @@ interface ObservacionRegistrada {
 | Presencia | `presencia_de_placa` | Ver §6.4 |
 
 La clasificación de `variante_fisica` como identidad es conservadora y se calibra con muestras reales (§15).
+
+**Atributos de clasificación (Requisito 4.14).** `comparacion.atributos_clasificacion` (por defecto `["familia"]`) lista los atributos de identidad que describen nomenclatura o clasificación (línea de producto, serie), no la identidad en sí. Una diferencia en ellos produce el hallazgo `diferencia_de_clasificacion` (valores `distinto`) o `equivalencia_no_demostrada` (`posible_equivalencia`). No es Contradicción, no impide `candidata_consistente`, no interviene en la compatibilidad de candidatos ni dispara Decision. Motivo: en las pruebas reales, `familia «Dev Board»` frente a `familia «Coral»` producía `ambigua` sin que hubiera dos placas distintas. Se descartó un catálogo por fabricante; la regla es de configuración, no de nombres de placa.
 
 ### 6.2. Comparación de dos valores
 
@@ -207,7 +215,7 @@ interface Contradiccion {
 ```
 
 - `entre_modelos`: modelos distintos sobre la misma imagen.
-- `entre_imagenes`: observaciones sobre imágenes distintas. Cubre las fotos adicionales que contradicen una identificación anterior.
+- `entre_imagenes`: observaciones sobre imágenes distintas. Cubre las fotos adicionales que contradicen una identificación anterior. Una Contradicción de identidad de este tipo activa `posible_cambio_de_placa` (§7): puede tratarse de otra placa, no de un desacuerdo entre modelos.
 - `declarada_por_modelo`: la lista `contradicciones` de una observación.
 - `con_evidencia_verificable`: existe en el modelo de datos, pero esta Spec nunca la genera. Corresponde a la verificación documental posterior (Requisito 4.13).
 
@@ -240,12 +248,16 @@ El resultado no depende del orden en que se entregan los modelos ni las imágene
 - Una fotografía repetida (mismo hash dentro de la sesión) se rechaza sin consultar modelos.
 - El máximo de rondas es configurable. Al alcanzarlo, el estado es `ambigua` si hay candidatos, `placa_desconocida` si hay presencia y ningún candidato, o `presencia_indeterminada` si la presencia nunca se estableció (Requisitos 5.7 y 5.9).
 - Costo: cada foto nueva cuesta dos consultas a los modelos principales. No se reduce con contexto previo, a cambio de eliminar el sesgo de anclaje.
+- **Sesiones independientes.** «Identificar otra placa» descarta el identificador de sesión del cliente y la siguiente foto crea una sesión nueva (`POST /api/identifications`), sin observaciones previas. «Agregar foto de esta misma placa» usa `POST /api/identifications/:id/images`.
+- **Posible cambio de placa.** Si hay una Contradicción de identidad `entre_imagenes`, el resultado marca `posible_cambio_de_placa: true`, el estado es `ambigua`, no hay arbitraje (no se arbitra entre fotos de placas distintas), no se elige ni descarta ninguna identidad y `evidencia_solicitada` es `null`. La interfaz informa el conflicto y ofrece «Analizar la última foto por separado».
+- **Separación sin consultas.** `POST /api/identifications/:id/separar` (solo aplica con `posible_cambio_de_placa`; 409 `separacion_no_aplicable` en otro caso) mueve la última fotografía, con sus observaciones, fallos y registros de consulta ya obtenidos, a una sesión nueva (ronda 1), y recalcula ambas con el comparador. Devuelve `{ nueva, anterior }`. No realiza ninguna consulta a modelos. La interfaz permite alternar con «Ver la otra identificación».
+- Al alcanzar `rondas_maximas`, `evidencia_solicitada` es `null`: no se piden más fotografías (Requisito 5.5).
 
 ## 8. Gemini Decision
 
 ### 8.1. Condiciones de invocación
 
-Se invoca solo si el estado calculado es `ambigua` por §6.4 (paso 3.1), existen al menos dos candidatos definidos en conflicto en un atributo de identidad y `BudgetGuard` reserva el costo. En cualquier otro caso se solicita evidencia adicional sin consumir la consulta (Requisito 5.5).
+Se invoca solo si se cumplen todas estas condiciones (conflicto arbitrable, Requisito 5.1): el estado es `ambigua` por §6.4 (paso 3.1); hay al menos una Contradicción de identidad `entre_modelos` y ninguna de identidad `entre_imagenes`; existen **exactamente dos** candidatos; ambos fueron propuestos sobre una misma fotografía; y `BudgetGuard` reserva el costo. Las imágenes enviadas son solo aquellas en las que ambos candidatos aparecen. En cualquier otro caso (un candidato frente a un modelo que no identifica, tres o más candidatos, identidades de fotografías distintas) no se invoca y, si corresponde, se solicita evidencia adicional (Requisito 5.5).
 
 ### 8.2. Contrato nativo verificado
 
@@ -266,8 +278,9 @@ Verificado en los tipos del paquete instalado (T0-a, §13): bloques de imagen en
 
 Se usa **una sola pregunta `choice`** por arbitraje, sin preguntas adicionales:
 
-- Claves `c1`, `c2`, … para los candidatos, asignadas en un orden determinista (no el orden de llegada de los modelos), y una clave comodín `a0_ninguna` que queda primera en el orden alfabético. Así, un empate exacto cae en «ninguna», que es el resultado conservador.
-- `criteria`: una descripción breve por candidato, construida solo con los atributos propuestos (fabricante, familia, modelo comercial, variante). La clave comodín indica «Ninguna de las alternativas describe la placa de la imagen».
+- Exactamente dos opciones, `c1` y `c2`, asignadas en un orden determinista por id de candidato (no por el orden de llegada de los modelos). **No existe la opción «ninguna de las anteriores»** (Requisito 5.2): las pruebas reales mostraron que, con comodín y tres candidatos de placas distintas, Decision elegía «ninguna» o `c1` sin criterio. `construirPreguntaDecision` falla si no recibe exactamente dos candidatos.
+- Empate exacto: la API desempata por clave alfabética, lo que favorecería a `c1` de forma arbitraria. Si `probabilities[c1] === probabilities[c2]`, el adaptador devuelve `utilizable: false` con `motivo: empate_exacto`. Esta regla no es un umbral de confianza.
+- `criteria`: una descripción breve por candidato, construida solo con los atributos propuestos (fabricante, familia, modelo comercial, variante).
 - `input`: un bloque de texto con la instrucción y las imágenes relevantes, con `resolution` configurable (por defecto `low`).
 - Gemini Decision no recibe ni debe producir explicaciones ni evidencias de texto libre.
 
@@ -276,10 +289,10 @@ Se usa **una sola pregunta `choice`** por arbitraje, sin preguntas adicionales:
 ```ts
 interface DecisionRequest {
   imagenes: ImagenRef[];
-  candidatos: { id: string; atributos: Candidato }[];  // el adaptador agrega el comodín
+  candidatos: { id: string; atributos: Candidato }[];  // exactamente dos
 }
 interface DecisionResult {          // modelo interno normalizado
-  seleccion: string | "ninguna";    // id de candidato o "ninguna"
+  seleccion: string;                // id de uno de los dos candidatos
   uso: { tokens_entrada: number; tokens_salida: number; por_modalidad: { modalidad: string; tokens: number }[] };
 }
 ```
@@ -291,8 +304,7 @@ interface DecisionResult {          // modelo interno normalizado
 | Resultado | Estado | Qué se conserva |
 |---|---|---|
 | Selecciona un candidato | `provisional` con ese candidato, todavía no verificado | Observaciones originales, selección, Contradicciones con `estado: "arbitrada"` (no resueltas) y candidatos descartados con el motivo «no seleccionado en arbitraje» |
-| Selecciona `ninguna` | `ambigua`, y se solicita evidencia adicional indicando zona o rasgo | Todo lo anterior, sin descartar candidatos |
-| Respuesta no utilizable o fallo | `ambigua` con `motivo_parcial`; se aplican los reintentos de §9.5 | Todo lo anterior |
+| Empate exacto, respuesta no utilizable o fallo | `ambigua` con `motivo_parcial`; se aplican los reintentos de §9.5 | Todo lo anterior |
 
 La discrepancia original entre modelos no impide seleccionar un candidato, porque es la razón del arbitraje. No se agrega una verificación posterior contra las mismas observaciones, porque sería circular. Las Contradicciones `entre_modelos` o `entre_imagenes` se distinguen de las `con_evidencia_verificable`, que no existen en esta etapa (§6.3). Con arbitraje, el estado máximo es `provisional` (D6).
 
@@ -317,7 +329,7 @@ Como la tarifa de `gemini-3.8-flash` cambia el 1 de enero de 2027, la configurac
 `costo_estimado = tokens_entrada_max × tarifa_entrada + tokens_salida_max × tarifa_salida`, con la tarifa vigente.
 
 - `tokens_entrada_max`: cota superior configurable por imagen, más el prompt y el esquema. La cota inicial se fija con prudencia y se ajusta con los `usage` reales de las pruebas autorizadas. El codelab muestra, para una sola imagen de ejemplo, 266 tokens con `resolution: "low"` y 1064 con `"high"`. Es un único ejemplo y no se adopta como valor.
-- `tokens_salida_max`: `maxOutputTokens` más el máximo de razonamiento configurado. Mientras no se confirme si `maxOutputTokens` incluye el razonamiento (T0-b), se suman ambos.
+- `tokens_salida_max`: `maxOutputTokens` más el máximo de razonamiento configurado. Las pruebas reales confirmaron (T0-b) que `maxOutputTokens` **incluye** los tokens de razonamiento: con `salida_max` 1024, `gemini-3.5-flash-lite` terminó con `finishReason: MAX_TOKENS` y JSON truncado. La suma de ambos límites sobrestima el máximo posible (doble conteo): se mantiene a propósito como cota conservadora. Valores vigentes: `salida_max` 2048 y `razonamiento_max` 1024.
 - Gemini Decision: solo entrada, a la tarifa de `gemini-decision-1`. Las instrucciones y criterios de la pregunta también suman tokens, y se incluyen en la cota.
 
 ### 9.3. Reserva atómica
@@ -370,6 +382,8 @@ interface RealCallsPolicy {
   spent_estimated_usd: number; // acumulado de reservas y cargos (§9.4)
 }
 ```
+
+**Solicitudes intentadas y facturadas (Requisito 7.10).** El diario (`EstadoLedger`) informa `intentadas` (toda reserva escrita, incluidas las rechazadas antes de procesarse) y `facturadas` (reservas menos liberaciones). `max_calls` se aplica sobre `facturadas`. Cada `RegistroConsulta` lleva `facturada` y `finish_reason`; el evento `inferencia_fin` del registro agrega `motivo_invalido` y `detalle_invalido` (mensaje del analizador de JSON), y el diagnóstico legible los muestra, con la explicación de `MAX_TOKENS` cuando corresponde.
 
 Con `enabled: false` solo se usan `MockProvider` y `MockDecision`. Con la política habilitada, las llamadas dentro de `max_budget_usd` y `max_calls` no requieren autorización por inferencia. Al agotarse cualquiera de los dos límites, no se realiza ninguna llamada real. Este límite global se suma al límite por identificación. Solo la usuaria modifica la política, en la configuración del servidor.
 
@@ -427,10 +441,16 @@ Las pruebas deterministas usan `MockProvider` y `MockDecision` con fixtures. Nin
 | Coincidencia incorrecta entre modelos | Orquestador | El resultado nunca se presenta como confirmado |
 | Discrepancia irrelevante (`accesorios_visibles`) | Comparador | Advertencia, sin Decision ni cambio de estado |
 | **Resolución mediante Decision** (selecciona candidato) | Orquestador con `MockDecision` | `provisional`, Contradicciones `arbitrada`, observaciones originales intactas |
-| Decision selecciona `ninguna` o respuesta no utilizable | Orquestador | `ambigua` y solicitud de evidencia |
-| Empate exacto en Decision | Adaptador | Gana la clave comodín |
+| Respuesta de Decision no utilizable | Orquestador | `ambigua` y solicitud de evidencia |
+| Empate exacto en Decision | Adaptador | `empate_exacto`: no utilizable, sin selección |
+| Pregunta de Decision | Adaptador | Exactamente dos opciones, sin «ninguna»; falla con otro número de candidatos |
+| Un candidato frente a un modelo que no identifica; tres candidatos | Comparador y orquestador | Sin Decision |
+| Diferencia de familia (clasificación) | Comparador | Hallazgo `diferencia_de_clasificacion`, sin contradicción ni Decision |
 | Sin candidatos razonables | Orquestador | Solicitud de evidencia sin Decision |
-| **Foto adicional que contradice la identificación anterior** | Comparador y orquestador | Contradicción `entre_imagenes` con procedencia; el estado se recalcula |
+| **Foto adicional que contradice la identificación anterior** | Comparador y orquestador | Contradicción `entre_imagenes`; `posible_cambio_de_placa`, `ambigua`, sin Decision |
+| Separar la última foto | Orquestador y API | Sesión nueva con respuestas reutilizadas, cero consultas nuevas |
+| Respuestas reales registradas (`respuestas-reales.json`) | Comparador y validador | Repetición determinista sin inferencias: Pi 5, Nano ESP32, Coral, mezclas de placas, truncadas por `MAX_TOKENS` |
+| «Identificar otra placa» | Interfaz y API | Sesión independiente sin observaciones previas |
 | Foto adicional: análisis independiente | Orquestador | El prompt de la ronda no contiene identidades previas |
 | Foto duplicada | API | Rechazo sin consulta |
 | Ausencia de placa (ambos válidos `false`) | Orquestador | `sin_placa`, sin Decision |

@@ -6,7 +6,11 @@ export interface ClienteApi {
   config(): Promise<ConfigPublica | null>;
   crear(bytes: Uint8Array, mime: string, idioma: Idioma, escenario?: string): Promise<RespuestaApi>;
   agregar(id: string, bytes: Uint8Array, mime: string, idioma: Idioma): Promise<RespuestaApi>;
+  /** Analiza la última foto por separado reutilizando las respuestas ya obtenidas (sin consultas nuevas). */
+  separar(id: string): Promise<RespuestaSeparar>;
 }
+
+export type RespuestaSeparar = { ok: true; nueva: IdentificationResult; anterior: IdentificationResult } | { ok: false; codigo: string };
 
 function nuevaClave(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
@@ -47,6 +51,19 @@ export function crearClienteApi(base = ""): ClienteApi {
     },
     crear: (bytes, mime, idioma, escenario) =>
       enviar("/api/identifications", bytes, mime, { "x-idioma": idioma, ...(escenario ? { "x-escenario": escenario } : {}) }),
+    async separar(id) {
+      try {
+        const r = await fetch(`${base}/api/identifications/${encodeURIComponent(id)}/separar`, {
+          method: "POST",
+          headers: { "idempotency-key": nuevaClave() },
+        });
+        const cuerpo = (await r.json()) as { nueva?: IdentificationResult; anterior?: IdentificationResult; error?: { codigo?: string } };
+        if (r.ok && cuerpo.nueva && cuerpo.anterior) return { ok: true, nueva: cuerpo.nueva, anterior: cuerpo.anterior };
+        return { ok: false, codigo: cuerpo.error?.codigo ?? "desconocido" };
+      } catch {
+        return { ok: false, codigo: "error_red" };
+      }
+    },
     agregar: (id, bytes, mime, idioma) => enviar(`/api/identifications/${encodeURIComponent(id)}/images`, bytes, mime, { "x-idioma": idioma }),
   };
 }

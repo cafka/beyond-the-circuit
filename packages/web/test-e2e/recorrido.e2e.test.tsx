@@ -69,13 +69,42 @@ describe("recorrido integral navegador → backend → presentación", () => {
     expect(screen.getByText("Placa Demo X1")).toBeInTheDocument();
     expect(screen.getByText(/Fotografías analizadas: 1 de 3/)).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: "Agregar otra fotografía" }));
+    await userEvent.click(screen.getByRole("button", { name: "Agregar foto de esta misma placa" }));
     await subir();
     await screen.findByText(/Fotografías analizadas: 2 de 3/);
 
-    await userEvent.click(screen.getByRole("button", { name: "Agregar otra fotografía" }));
+    await userEvent.click(screen.getByRole("button", { name: "Agregar foto de esta misma placa" }));
     await subir(primera);
     expect(await screen.findByRole("alert")).toHaveTextContent("Esa fotografía ya se analizó");
+  });
+
+  it("foto de otra placa: se informa el posible cambio, se analiza por separado y «Identificar otra placa» abre una sesión independiente", async () => {
+    await montar();
+    await elegirEscenario("otra_placa");
+    await subir();
+    await screen.findByRole("heading", { name: "Resultado" });
+    expect(screen.getByText("Placa Demo X1")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Agregar foto de esta misma placa" }));
+    await subir();
+    expect(await screen.findByTestId("cambio-placa")).toHaveTextContent("Posible cambio de placa");
+    expect(screen.getByTestId("estado")).toHaveTextContent("Identificación ambigua");
+    expect(screen.queryByText("Para mejorar la identificación")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Analizar la última foto por separado" }));
+    await screen.findByRole("button", { name: "Ver la otra identificación" });
+    expect(screen.getByText("Placa Demo Z9")).toBeInTheDocument();
+    expect(screen.queryByTestId("cambio-placa")).toBeNull();
+    expect(screen.getByText(/Fotografías analizadas: 1 de 3/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Ver la otra identificación" }));
+    expect(screen.getByText("Placa Demo X1")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Identificar otra placa" }));
+    await subir();
+    await screen.findByText(/Fotografías analizadas: 1 de 3/);
+    expect(screen.getByText("Placa Demo X1")).toBeInTheDocument();
+    expect(screen.queryByTestId("cambio-placa")).toBeNull();
   });
 
   it("discrepancia entre modelos: arbitraje simulado y estado provisional no verificado", async () => {

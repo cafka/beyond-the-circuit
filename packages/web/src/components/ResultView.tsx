@@ -1,6 +1,6 @@
 import { forwardRef } from "react";
 import { useTranslation } from "react-i18next";
-import type { AtributosCandidato, IdentificationResult, Procedencia } from "@btc/shared";
+import type { AtributosCandidato, IdentificationResult, Procedencia, ProcedenciaModelo } from "@btc/shared";
 
 const ATRIBUTOS: (keyof AtributosCandidato)[] = ["fabricante", "familia", "modelo_comercial", "variante_fisica", "sku", "revision_hardware"];
 
@@ -23,6 +23,10 @@ export interface ResultViewProps {
   deshabilitado?: boolean;
   onOtraFoto: () => void;
   onNueva: () => void;
+  /** Disponible solo cuando hay posible cambio de placa: analiza la última foto por separado. */
+  onSeparar?: () => void;
+  /** Disponible tras separar: vuelve a mostrar la otra identificación. */
+  onVerOtra?: () => void;
 }
 
 /**
@@ -30,7 +34,7 @@ export interface ResultViewProps {
  * el aviso de «no confirmado documentalmente» aparece siempre.
  */
 export const ResultView = forwardRef<HTMLHeadingElement, ResultViewProps>(function ResultView(
-  { resultado: r, recomendado = { mayor: 640, menor: 480 }, puedeAgregar, deshabilitado = false, onOtraFoto, onNueva },
+  { resultado: r, recomendado = { mayor: 640, menor: 480 }, puedeAgregar, deshabilitado = false, onOtraFoto, onNueva, onSeparar, onVerOtra },
   ref,
 ) {
   const { t, i18n } = useTranslation();
@@ -39,7 +43,17 @@ export const ResultView = forwardRef<HTMLHeadingElement, ResultViewProps>(functi
   const describirCandidato = (a: AtributosCandidato) =>
     [a.fabricante, a.modelo_comercial, a.variante_fisica].filter(Boolean).join(" · ") || t("resultado.sin_determinar");
   const usd = (n: number | null) => (n === null ? t("resultado.desconocido") : n.toFixed(6));
-  const elegido = r.arbitraje && r.arbitraje.seleccion !== "ninguna" ? r.candidatos.find((c) => c.id === r.arbitraje!.seleccion) : null;
+  const rondaDe = new Map(r.observaciones.map((o) => [o.imagen_id, o.ronda]));
+  /** Agrupa las procedencias por modelo: «modelo A (fotos 1, 2); modelo B (foto 1)». */
+  const origenes = (ps: ProcedenciaModelo[]) => {
+    const porModelo = new Map<string, number[]>();
+    for (const p of ps) {
+      const n = rondaDe.get(p.imagen_id) ?? Number(/^img(\d+)/.exec(p.imagen_id)?.[1] ?? 0);
+      porModelo.set(p.modelo, [...(porModelo.get(p.modelo) ?? []), n]);
+    }
+    return [...porModelo].map(([m, ns]) => t("resultado.origen_modelo", { modelo: m, fotos: [...new Set(ns)].sort((a, b) => a - b).join(", ") })).join("; ");
+  };
+  const elegido = r.arbitraje ? r.candidatos.find((c) => c.id === r.arbitraje!.seleccion) : null;
   const hallazgosVisibles = r.hallazgos.filter((h) => h.tipo !== "complemento");
 
   return (
@@ -96,7 +110,7 @@ export const ResultView = forwardRef<HTMLHeadingElement, ResultViewProps>(functi
       {r.arbitraje && (
         <>
           <h3>{t("resultado.arbitraje")}</h3>
-          <p>{elegido ? t("resultado.arbitraje_eligio", { candidato: describirCandidato(elegido.atributos) }) : t("resultado.arbitraje_ninguna")}</p>
+          <p>{elegido ? t("resultado.arbitraje_eligio", { candidato: describirCandidato(elegido.atributos) }) : t("resultado.arbitraje_sin_candidato")}</p>
         </>
       )}
 
@@ -184,14 +198,28 @@ export const ResultView = forwardRef<HTMLHeadingElement, ResultViewProps>(functi
             {r.evidencias.map((e, i) => (
               <li key={i}>
                 {e.rasgo}
-                {e.ubicacion ? ` (${e.ubicacion})` : ""} <span className="ayuda">— {t("resultado.afirmada", { modelo: e.modelo })}</span>
+                {e.ubicacion ? ` (${e.ubicacion})` : ""} <span className="ayuda">— {t("resultado.afirmada", { origenes: origenes(e.procedencias) })}</span>
               </li>
             ))}
           </ul>
         </>
       )}
 
-      {r.evidencia_solicitada && (
+      {r.accesorios.length > 0 && (
+        <>
+          <h3>{t("resultado.accesorios")}</h3>
+          <p className="ayuda">{t("resultado.accesorios_nota")}</p>
+          <ul data-testid="accesorios">
+            {r.accesorios.map((a, i) => (
+              <li key={i}>
+                {a.nombre} <span className="ayuda">— {t("resultado.afirmada", { origenes: origenes(a.procedencias) })}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {r.evidencia_solicitada && !r.rondas_agotadas && (
         <div className="solicitud">
           <h3>{t("resultado.solicitud")}</h3>
           <p>{t(`resultado.evidencia_solicitada.${r.evidencia_solicitada.codigo}`, { atributo: nombreAtributo(r.evidencia_solicitada.atributo) })}</p>
@@ -199,6 +227,27 @@ export const ResultView = forwardRef<HTMLHeadingElement, ResultViewProps>(functi
       )}
 
       {r.rondas_agotadas && <p className="ayuda">{t("resultado.rondas_agotadas")}</p>}
+
+      {r.posible_cambio_de_placa && (
+        <div className="solicitud" role="alert" data-testid="cambio-placa">
+          <h3>{t("resultado.cambio_placa.titulo")}</h3>
+          <p>{t("resultado.cambio_placa.texto")}</p>
+          {onSeparar && (
+            <button type="button" onClick={onSeparar} disabled={deshabilitado}>
+              {t("resultado.cambio_placa.analizar")}
+            </button>
+          )}
+          <p className="ayuda">{t("resultado.cambio_placa.nota")}</p>
+        </div>
+      )}
+
+      {onVerOtra && (
+        <p>
+          <button type="button" className="secundario" onClick={onVerOtra}>
+            {t("resultado.ver_otra")}
+          </button>
+        </p>
+      )}
 
       <div className="acciones">
         {puedeAgregar && !r.rondas_agotadas && (

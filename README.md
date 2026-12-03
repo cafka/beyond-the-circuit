@@ -63,3 +63,11 @@ powershell -ExecutionPolicy Bypass -File scripts\desplegar-local.ps1 -Modo real 
 El servidor se niega a arrancar en modo real si falta la política, la clave o si el saldo del diario no se puede recuperar de forma fiable. Cada identificación deja su resumen en `logs\ultimo-diagnostico.md` y sus eventos en `logs\btc-actual.jsonl`.
 
 Diagnóstico sin inferencia (metadatos de los modelos configurados): `npm run diagnostico:modelos -w @btc/server`.
+
+## Identificación: reglas vigentes tras las pruebas reales
+
+- Límites validados: resolución mínima 128 × 128 (por lado, cualquier orientación), recomendada 640 × 480, `salida_max` 2048 y `razonamiento_max` 1024.
+- Gemini Decision recibe exactamente dos alternativas en conflicto sobre la misma foto, sin «ninguna de las anteriores». No se invoca cuando un modelo no puede identificar la placa, cuando hay más de dos candidatos ni entre fotos de placas distintas. Su selección es provisional y requiere verificación documental.
+- «Agregar foto de esta misma placa» suma una foto a la identificación. «Identificar otra placa» abre una sesión independiente. Si una foto adicional parece de otra placa, el resultado lo informa y permite «Analizar la última foto por separado» (`POST /api/identifications/:id/separar`), que reutiliza las respuestas ya obtenidas sin consultas nuevas.
+- La diferencia de `familia` se trata como diferencia de clasificación, no como contradicción (`comparacion.atributos_clasificacion`).
+- El diagnóstico (`logs\ultimo-diagnostico.md`) incluye `finishReason`, el motivo del JSON inválido y si la solicitud fue facturada. El diario de llamadas reales distingue intentadas de facturadas.

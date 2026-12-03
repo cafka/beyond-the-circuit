@@ -97,10 +97,24 @@ describe("presupuesto global persistente (ajuste 1)", () => {
 
     // «Reinicio»: nueva instancia sobre el mismo archivo.
     const l2 = new LedgerReal(ruta, politica());
-    expect(l2.estadoActual).toEqual({ fiable: true, gastado_usd: expect.closeTo(0.025, 12), llamadas: 2, reservas_abiertas: 0 });
+    expect(l2.estadoActual).toEqual({ fiable: true, gastado_usd: expect.closeTo(0.025, 12), intentadas: 2, facturadas: 2, reservas_abiertas: 0 });
     expect(l2.disponible()).toEqual({ usd: expect.closeTo(0.025, 12), llamadas: 3 });
     const g2 = new BudgetGuard(l2);
     expect(g2.reservar(new CuentaIdentificacion(1, 100), [{ modelo: "m", usd: 0.03 }]).ok).toBe(false);
+  });
+
+  it("distingue solicitudes intentadas de facturadas: un rechazo previo confirmado libera el cupo de llamadas", () => {
+    inicializarLedger(ruta, politica({ max_calls: 3, max_budget_usd: 10 }));
+    const l = new LedgerReal(ruta, politica({ max_calls: 3, max_budget_usd: 10 }));
+    const g = new BudgetGuard(l);
+    const c = new CuentaIdentificacion(10, 100);
+    const r = g.reservar(c, [{ modelo: "a", usd: 0.01 }, { modelo: "b", usd: 0.01 }]);
+    if (!r.ok) throw new Error("reserva");
+    g.liquidar(c, r.reservas[0]!, { tipo: "exito", costo_con_usage_usd: 0.005 });
+    g.liquidar(c, r.reservas[1]!, { tipo: "rechazo_previo_confirmado" });
+    expect(l.estadoActual).toMatchObject({ fiable: true, intentadas: 2, facturadas: 1 });
+    // el límite de llamadas se aplica sobre las facturadas
+    expect(l.disponible()).toEqual({ usd: expect.any(Number), llamadas: 2 });
   });
 
   it("una reserva sin liquidar (caída durante la llamada) cuenta como gastada tras el reinicio", () => {
@@ -167,7 +181,7 @@ describe("presupuesto global persistente (ajuste 1)", () => {
     );
     expect(res.filter((r) => r.ok)).toHaveLength(12);
     const recuperado = new LedgerReal(ruta, politica({ max_budget_usd: 0.05, max_calls: 1000 }));
-    expect(recuperado.estadoActual).toMatchObject({ fiable: true, llamadas: 12 });
+    expect(recuperado.estadoActual).toMatchObject({ fiable: true, intentadas: 12, facturadas: 12 });
     if (recuperado.estadoActual.fiable) expect(recuperado.estadoActual.gastado_usd).toBeLessThanOrEqual(0.05 + 1e-12);
   });
 });

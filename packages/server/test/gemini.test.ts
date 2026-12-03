@@ -86,7 +86,7 @@ describe("GeminiDecisionAdapter con el SDK sustituido por un doble (tarea 12.1, 
     expect(body.input[1]).toEqual({ type: "image", data: "AQID", mime_type: "image/png", resolution: "low" });
     expect(Object.keys(body.questions)).toEqual([PREGUNTA_ID]);
     expect(body.questions[PREGUNTA_ID]!.type).toBe("choice");
-    expect(Object.keys(body.questions[PREGUNTA_ID]!.criteria)).toContain("a0_ninguna");
+    expect(Object.keys(body.questions[PREGUNTA_ID]!.criteria).sort()).toEqual(["c1", "c2"]);
     expect(opciones).toMatchObject({ retries: { strategy: "none" } });
     expect(normalizarDecision(nativa, pregunta)).toMatchObject({ utilizable: true, seleccion: "c1" });
   });
@@ -95,7 +95,7 @@ describe("GeminiDecisionAdapter con el SDK sustituido por un doble (tarea 12.1, 
     const { cliente } = doble({ create: () => new Promise(() => {}) });
     const ctrl = new AbortController();
     const d = new GeminiDecisionAdapter("gemini-decision-1", cliente, cfg);
-    const p = d.decidir({ imagenes: [], instrucciones: "x", criterios: { a0_ninguna: "", c1: "" }, pregunta_id: PREGUNTA_ID, signal: ctrl.signal });
+    const p = d.decidir({ imagenes: [], instrucciones: "x", criterios: { c1: "", c2: "" }, pregunta_id: PREGUNTA_ID, signal: ctrl.signal });
     ctrl.abort();
     await expect(p).rejects.toBeInstanceOf(DOMException);
   });

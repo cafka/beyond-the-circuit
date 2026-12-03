@@ -63,6 +63,51 @@ describe("API (tarea 8)", () => {
     expect(r2.json().observaciones).toHaveLength(4);
   });
 
+  it("cada identificación nueva es una sesión independiente, sin observaciones previas", async () => {
+    const { app } = await montar();
+    const r1 = (await enviar(app, "/api/identifications", pngDePrueba(800, 600, 1), { "x-escenario": "otra_placa" })).json();
+    const r2 = (await enviar(app, "/api/identifications", pngDePrueba(800, 600, 2), { "x-escenario": "otra_placa" })).json();
+    expect(r2.id).not.toBe(r1.id);
+    expect(r2.ronda).toBe(1);
+    expect(r2.observaciones).toHaveLength(2);
+    expect(r2.posible_cambio_de_placa).toBe(false);
+    expect(r2.contradicciones).toHaveLength(0);
+  });
+
+  it("posible cambio de placa y separación: sesión nueva con la última foto, sin consultas nuevas", async () => {
+    const { app, proveedores } = await montar();
+    const r1 = (await enviar(app, "/api/identifications", pngDePrueba(800, 600, 1), { "x-escenario": "otra_placa" })).json();
+    const r2 = (await enviar(app, `/api/identifications/${r1.id}/images`, pngDePrueba(800, 600, 2))).json();
+    expect(r2.posible_cambio_de_placa).toBe(true);
+    expect(r2.estado).toBe("ambigua");
+    expect(r2.arbitraje).toBeNull();
+    expect(r2.consultas.some((c: { tipo: string }) => c.tipo === "decision")).toBe(false);
+    const llamadas = proveedores[0]!.llamadas.length;
+
+    const s = await app.inject({ method: "POST", url: `/api/identifications/${r1.id}/separar` });
+    expect(s.statusCode).toBe(201);
+    const { nueva, anterior } = s.json();
+    IdentificationResultSchema.parse(nueva);
+    IdentificationResultSchema.parse(anterior);
+    expect(nueva.id).not.toBe(r1.id);
+    expect(nueva.identidad.modelo_comercial).toBe("Placa Demo Z9");
+    expect(anterior.identidad.modelo_comercial).toBe("Placa Demo X1");
+    expect(anterior.posible_cambio_de_placa).toBe(false);
+    expect(proveedores[0]!.llamadas.length).toBe(llamadas);
+    // ambas identificaciones quedan disponibles y la foto separada admite fotos de su propia placa
+    expect((await app.inject({ method: "GET", url: `/api/identifications/${nueva.id}` })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: `/api/identifications/${r1.id}` })).json().ronda).toBe(1);
+  });
+
+  it("separar solo aplica ante un posible cambio de placa", async () => {
+    const { app } = await montar();
+    const r1 = (await enviar(app, "/api/identifications", pngDePrueba(800, 600, 1))).json();
+    const s = await app.inject({ method: "POST", url: `/api/identifications/${r1.id}/separar` });
+    expect(s.statusCode).toBe(409);
+    expect(s.json().error.codigo).toBe("separacion_no_aplicable");
+    expect((await app.inject({ method: "POST", url: "/api/identifications/no-existe/separar" })).statusCode).toBe(404);
+  });
+
   it("revalida la imagen en el servidor: formato, resolución y decodificación", async () => {
     const { app } = await montar();
     expect((await enviar(app, "/api/identifications", new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0]))).json()).toEqual({ error: { codigo: "formato_no_admitido" } });

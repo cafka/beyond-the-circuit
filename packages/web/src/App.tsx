@@ -24,6 +24,7 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
   const [escenario, setEscenario] = useState<string>("");
   const [sesionId, setSesionId] = useState<string | null>(null);
   const [resultado, setResultado] = useState<IdentificationResult | null>(null);
+  const [alternativa, setAlternativa] = useState<IdentificationResult | null>(null);
   const [vista, setVista] = useState<"captura" | "resultado">("captura");
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +67,32 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
     setError(r.codigo);
   }
 
+  async function separar() {
+    if (!sesionId) return;
+    setCargando(true);
+    setError(null);
+    const r = await api.separar(sesionId);
+    setCargando(false);
+    if (!r.ok) {
+      setError(r.codigo);
+      return;
+    }
+    setAlternativa(r.anterior);
+    setResultado(r.nueva);
+    setSesionId(r.nueva.id);
+  }
+
+  function verOtra() {
+    if (!alternativa || !resultado) return;
+    const actual = resultado;
+    setResultado(alternativa);
+    setSesionId(alternativa.id);
+    setAlternativa(actual);
+  }
+
   function nueva() {
+    // Cada identificación nueva es una sesión independiente: no conserva observaciones previas.
+    setAlternativa(null);
     setSesionId(null);
     setResultado(null);
     setError(null);
@@ -118,6 +144,8 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
               setVista("captura");
             }}
             onNueva={nueva}
+            {...(resultado.posible_cambio_de_placa ? { onSeparar: () => void separar() } : {})}
+            {...(alternativa ? { onVerOtra: verOtra } : {})}
           />
         ) : (
           <>

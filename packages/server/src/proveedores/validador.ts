@@ -7,7 +7,7 @@ export interface ErrorCampo {
 
 export type ResultadoValidacion =
   | { ok: true; observacion: ObservacionModelo }
-  | { ok: false; motivo: string; errores?: ErrorCampo[] };
+  | { ok: false; motivo: string; /** Causa precisa (mensaje del analizador de JSON). */ detalle?: string; errores?: ErrorCampo[] };
 
 function pareceJsonCodificado(s: string): boolean {
   const t = s.trim();
@@ -39,8 +39,8 @@ export function validarRespuesta(contenido: unknown, limites: LimitesContrato): 
   if (typeof contenido === "string") {
     try {
       valor = JSON.parse(contenido);
-    } catch {
-      return { ok: false, motivo: "json_invalido" };
+    } catch (e) {
+      return { ok: false, motivo: "json_invalido", detalle: e instanceof Error ? e.message : String(e) };
     }
     if (typeof valor === "string") return { ok: false, motivo: "json_codificado_como_cadena" };
   }

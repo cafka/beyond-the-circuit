@@ -62,11 +62,11 @@ export function generarDiagnostico(sesionId: string, eventos: readonly Evento[],
   if (fines.length) {
     l.push(`## Consultas`);
     l.push("");
-    l.push(`| Modelo | Tipo | Intento | Resultado | HTTP | Duración (ms) | Tokens entrada | Tokens salida | Tokens razonamiento | Costo estimado | Costo calculado | Costo informado |`);
-    l.push(`|---|---|---|---|---|---|---|---|---|---|---|---|`);
+    l.push(`| Modelo | Tipo | Intento | Resultado | finishReason | Facturada | HTTP | Duración (ms) | Tokens entrada | Tokens salida | Tokens razonamiento | Costo estimado | Costo calculado | Costo informado |`);
+    l.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
     for (const e of fines) {
       const d = e.datos;
-      l.push(`| ${celda(d.modelo)} | ${celda(d.tipo)} | ${celda(d.intento)} | ${celda(d.resultado)} | ${celda(d.http_status)} | ${celda(d.duracion_ms)} | ${celda(d.tokens_entrada)} | ${celda(d.tokens_salida)} | ${celda(d.tokens_razonamiento)} | ${usd(d.costo_estimado_usd)} | ${usd(d.costo_calculado_usd)} | ${usd(d.costo_informado_usd)} |`);
+      l.push(`| ${celda(d.modelo)} | ${celda(d.tipo)} | ${celda(d.intento)} | ${celda(d.resultado)} | ${celda(d.finish_reason)} | ${d.facturada === false ? "no" : d.facturada === true ? "sí" : "—"} | ${celda(d.http_status)} | ${celda(d.duracion_ms)} | ${celda(d.tokens_entrada)} | ${celda(d.tokens_salida)} | ${celda(d.tokens_razonamiento)} | ${usd(d.costo_estimado_usd)} | ${usd(d.costo_calculado_usd)} | ${usd(d.costo_informado_usd)} |`);
     }
     l.push("");
   }
@@ -98,7 +98,11 @@ export function generarDiagnostico(sesionId: string, eventos: readonly Evento[],
     l.push(`## Errores del contrato JSON`);
     for (const e of contrato) {
       const d = e.datos;
-      l.push(`- ${s(d.modelo)}: ${s(d.motivo)}`);
+      l.push(`- ${s(d.modelo)}: ${s(d.motivo)}, finishReason ${s(d.finish_reason)}`);
+      if (d.detalle) l.push(`  - detalle: ${s(d.detalle)}`);
+      if (d.finish_reason === "MAX_TOKENS") {
+        l.push(`  - La respuesta se cortó por alcanzar el límite de tokens de salida (incluye los tokens de razonamiento): el JSON quedó incompleto. Revisar \`salida_max\` y \`razonamiento_max\`.`);
+      }
       for (const er of (d.errores as D[] | undefined) ?? []) l.push(`  - campo \`${s(er.campo)}\`: ${s(er.causa)}`);
     }
     l.push("");

@@ -82,6 +82,12 @@ export const ConfigSchema = z.strictObject({
   comparacion: z.strictObject({
     atributos_identidad: z.array(z.enum(ATRIBUTOS_IDENTIDAD)).min(1),
     atributos_refinamiento: z.array(z.enum(ATRIBUTOS_REFINAMIENTO)),
+    /**
+     * Atributos de identidad que son una clasificación o nomenclatura (por ejemplo la familia): sus
+     * diferencias se informan como hallazgo, no como contradicción, y no bloquean ni se arbitran.
+     * Es una regla genérica por atributo, no un catálogo por fabricante o placa.
+     */
+    atributos_clasificacion: z.array(z.enum(ATRIBUTOS_IDENTIDAD)).default(["familia"]),
     /** Atributos que, con valor no nulo, definen un candidato razonable. */
     candidato_minimo: z.array(z.enum([...ATRIBUTOS_IDENTIDAD, ...ATRIBUTOS_REFINAMIENTO])).min(1),
   }),
@@ -132,8 +138,8 @@ export const CONFIG_POR_DEFECTO: Config = {
   imagen: {
     formatos: ["image/jpeg", "image/png", "image/webp"],
     maxBytes: 8 * 1024 * 1024,
-    minLadoMenor: 256,
-    minLadoMayor: 480,
+    minLadoMenor: 128,
+    minLadoMayor: 128,
     recomendadoLadoMenor: 480,
     recomendadoLadoMayor: 640,
   },
@@ -141,7 +147,9 @@ export const CONFIG_POR_DEFECTO: Config = {
   tokens: {
     entrada_max_texto: 3000,
     entrada_max_por_imagen: 3000,
-    salida_max: 1024,
+    // 1024 truncó respuestas de gemini-3.5-flash-lite (finishReason MAX_TOKENS): el razonamiento
+    // consume el mismo límite de salida. Con 2048 las respuestas fueron válidas.
+    salida_max: 2048,
     razonamiento_max: 1024,
     decision_texto_max: 1000,
     decision_max_por_imagen: 3000,
@@ -159,6 +167,7 @@ export const CONFIG_POR_DEFECTO: Config = {
   comparacion: {
     atributos_identidad: ["fabricante", "familia", "modelo_comercial", "variante_fisica"],
     atributos_refinamiento: ["sku", "revision_hardware"],
+    atributos_clasificacion: ["familia"],
     candidato_minimo: ["modelo_comercial"],
   },
   decision: { resolucion: "low" },

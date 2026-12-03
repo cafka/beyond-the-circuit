@@ -169,20 +169,30 @@ export const ContradiccionSchema = z.strictObject({
 export type Contradiccion = z.infer<typeof ContradiccionSchema>;
 
 export const HallazgoSchema = z.strictObject({
-  tipo: z.enum(["equivalencia_no_demostrada", "complemento", "advertencia"]),
+  tipo: z.enum(["equivalencia_no_demostrada", "complemento", "advertencia", "diferencia_de_clasificacion"]),
   atributo: AtributoContratoSchema,
   valores: z.array(ProcedenciaSchema),
 });
 export type Hallazgo = z.infer<typeof HallazgoSchema>;
 
+export const ProcedenciaModeloSchema = z.strictObject({ modelo: z.string(), imagen_id: z.string() });
+export type ProcedenciaModelo = z.infer<typeof ProcedenciaModeloSchema>;
+
+/** Evidencia visual afirmada por uno o más modelos: las coincidentes se agrupan conservando cada procedencia. */
 export const EvidenciaAfirmadaSchema = z.strictObject({
   rasgo: z.string(),
   ubicacion: z.string().nullable(),
-  modelo: z.string(),
-  imagen_id: z.string(),
+  procedencias: z.array(ProcedenciaModeloSchema).min(1),
   origen: z.literal("afirmada_por_modelo"),
 });
 export type EvidenciaAfirmada = z.infer<typeof EvidenciaAfirmadaSchema>;
+
+/** Accesorio añadido (disipador, ventilador, carcasa, cables...): no es un componente propio de la placa. */
+export const AccesorioAgrupadoSchema = z.strictObject({
+  nombre: z.string(),
+  procedencias: z.array(ProcedenciaModeloSchema).min(1),
+});
+export type AccesorioAgrupado = z.infer<typeof AccesorioAgrupadoSchema>;
 
 export const AdvertenciaImagenSchema = z.strictObject({
   imagen_id: z.string(),
@@ -218,6 +228,10 @@ export const RegistroConsultaSchema = z.strictObject({
   tokens_salida: z.number().nullable(),
   /** Parte de tokens_salida correspondiente a razonamiento, si el proveedor la informa. */
   tokens_razonamiento: z.number().nullable().optional(),
+  /** Motivo de finalización informado por el modelo (por ejemplo STOP o MAX_TOKENS). */
+  finish_reason: z.string().nullable().optional(),
+  /** true si la solicitud pudo facturarse; false si se rechazó antes de procesarse (solicitud solo intentada). */
+  facturada: z.boolean().optional(),
   tokens_por_modalidad: z.array(z.strictObject({ modalidad: z.string(), tokens: z.number() })).nullable(),
   costo_estimado_usd: z.number(),
   costo_calculado_con_usage_usd: z.number().nullable(),
@@ -243,6 +257,12 @@ export const IdentificationResultSchema = z.strictObject({
   candidatos_descartados: z.array(z.strictObject({ candidato: CandidatoSchema, motivo: z.string() })),
   observaciones: z.array(ObservacionRegistradaSchema),
   evidencias: z.array(EvidenciaAfirmadaSchema),
+  accesorios: z.array(AccesorioAgrupadoSchema),
+  /**
+   * true si fotografías distintas de la misma identificación tienen identidades incompatibles entre sí:
+   * puede tratarse de placas diferentes. No se arbitra ni se descarta ninguna identidad.
+   */
+  posible_cambio_de_placa: z.boolean(),
   datos_pendientes: z.array(z.string()),
   hallazgos: z.array(HallazgoSchema),
   contradicciones: z.array(ContradiccionSchema),

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+﻿import { describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EstadoIdentificacionSchema, type IdentificationResult } from "@btc/shared";
@@ -62,7 +62,7 @@ describe("ResultView (tarea 11.3)", () => {
     const onOtraFoto = vi.fn();
     renderCon(<ResultView resultado={resultado("provisional")} puedeAgregar onOtraFoto={onOtraFoto} onNueva={() => {}} />);
     await userEvent.tab();
-    expect(screen.getByRole("button", { name: "Agregar otra fotografía" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Agregar foto de esta misma placa" })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(onOtraFoto).toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: "Resultado" })).toBeInTheDocument();
@@ -80,9 +80,49 @@ describe("ResultView (tarea 11.3)", () => {
     expect(screen.getByTestId("advertencia-resolucion")).toHaveTextContent("sin ampliarla");
   });
 
+  it("agrupa evidencias coincidentes con modelo y foto de procedencia, y separa los accesorios", () => {
+    ver(
+      resultado("provisional", {
+        observaciones: [
+          { imagen_id: "img1_aa", modelo: "a", ronda: 1, observacion: {} as never },
+          { imagen_id: "img2_bb", modelo: "a", ronda: 2, observacion: {} as never },
+        ],
+        evidencias: [
+          {
+            rasgo: "Serigrafía «DEMO»",
+            ubicacion: "borde",
+            procedencias: [
+              { modelo: "a", imagen_id: "img1_aa" },
+              { modelo: "b", imagen_id: "img1_aa" },
+            ],
+            origen: "afirmada_por_modelo",
+          },
+        ],
+        accesorios: [{ nombre: "disipador", procedencias: [{ modelo: "a", imagen_id: "img2_bb" }] }],
+      }),
+    );
+    expect(screen.getByText(/afirmada por a, foto 1; b, foto 1, no verificada/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Serigrafía «DEMO»/)).toHaveLength(1);
+    expect(within(screen.getByTestId("accesorios")).getByText(/disipador/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("accesorios")).getByText(/a, foto 2/)).toBeInTheDocument();
+  });
+
+  it("posible cambio de placa: aviso distinto de una discrepancia entre modelos, con acción para separar", async () => {
+    const onSeparar = vi.fn();
+    renderCon(<ResultView resultado={resultado("ambigua", { posible_cambio_de_placa: true })} puedeAgregar onOtraFoto={() => {}} onNueva={() => {}} onSeparar={onSeparar} />);
+    expect(screen.getByTestId("cambio-placa")).toHaveTextContent("Posible cambio de placa");
+    await userEvent.click(screen.getByRole("button", { name: "Analizar la última foto por separado" }));
+    expect(onSeparar).toHaveBeenCalled();
+  });
+
+  it("no solicita más fotos al alcanzar el máximo", () => {
+    ver(resultado("provisional", { rondas_agotadas: true, evidencia_solicitada: { codigo: "foto_completa_cenital", atributo: null } }));
+    expect(screen.queryByText("Para mejorar la identificación")).toBeNull();
+  });
+
   it("sin la opción de agregar fotos cuando se agotaron las rondas", () => {
     ver(resultado("ambigua", { rondas_agotadas: true }));
-    expect(screen.queryByRole("button", { name: "Agregar otra fotografía" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Agregar foto de esta misma placa" })).toBeNull();
     expect(screen.getByText("Se alcanzó el número máximo de fotografías.")).toBeInTheDocument();
   });
 });

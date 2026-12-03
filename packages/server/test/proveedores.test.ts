@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Candidato } from "@btc/shared";
-import { CLAVE_NINGUNA, construirPreguntaDecision, normalizarDecision, PREGUNTA_ID } from "../src/proveedores/decisionAdapter";
+import { construirPreguntaDecision, normalizarDecision, PREGUNTA_ID } from "../src/proveedores/decisionAdapter";
 import { MockDecision } from "../src/proveedores/mock";
 import { construirPromptIdentificacion } from "../src/proveedores/prompt";
 import { validarRespuesta } from "../src/proveedores/validador";
@@ -22,7 +22,7 @@ describe("validación de respuestas (tarea 6.2)", () => {
   });
 
   it("rechaza JSON inválido", () => {
-    expect(validarRespuesta("{ no es json", limites)).toEqual({ ok: false, motivo: "json_invalido" });
+    expect(validarRespuesta("{ no es json", limites)).toMatchObject({ ok: false, motivo: "json_invalido" });
   });
 
   it("rechaza un JSON codificado como cadena (doble codificación)", () => {
@@ -53,6 +53,20 @@ describe("prompt de identificación (tarea 6.3)", () => {
     expect(p).toMatch(/No prose, no Markdown/);
   });
 
+  it("distingue transcripción literal de inferencia, y no permite inventar SKU ni revisiones", () => {
+    const p = construirPromptIdentificacion("es", limites);
+    expect(p).toMatch(/TASK 1/);
+    expect(p).toMatch(/TASK 2/);
+    expect(p).toMatch(/Inferred:/);
+    expect(p).toMatch(/null/);
+  });
+
+  it("detalle del JSON inválido: un texto truncado informa el motivo del analizador", () => {
+    const r = validarRespuesta('{"presencia_de_placa": true, "fabricante": "Ardu', limites);
+    expect(r).toMatchObject({ ok: false, motivo: "json_invalido" });
+    expect((r as { detalle?: string }).detalle).toBeTruthy();
+  });
+
   it("pide las advertencias de calidad de imagen en la misma consulta", () => {
     expect(construirPromptIdentificacion("es", limites)).toMatch(/advertencias_imagen: .*desenfoque/);
   });
@@ -65,13 +79,17 @@ describe("prompt de identificación (tarea 6.3)", () => {
 });
 
 describe("adaptador de Gemini Decision (tarea 6.4)", () => {
-  it("incluye siempre el comodín «ninguna» y queda primero en orden alfabético", () => {
+  it("ofrece exactamente dos opciones (c1 y c2), sin «ninguna de las anteriores»", () => {
     const p = construirPreguntaDecision([cand("c2", "Placa Demo X2"), cand("c1", "Placa Demo X1")]);
-    const claves = Object.keys(p.criterios).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-    expect(claves[0]).toBe(CLAVE_NINGUNA);
-    expect(claves).toEqual([CLAVE_NINGUNA, "c1", "c2"]);
+    expect(Object.keys(p.criterios).sort()).toEqual(["c1", "c2"]);
     expect(p.mapa).toEqual({ c1: "c1", c2: "c2" });
+    expect(JSON.stringify(p)).not.toMatch(/ninguna|none of|a0_/i);
     expect(Object.values(p.criterios).join(" ")).not.toMatch(/confian|probab/i);
+  });
+
+  it("exige exactamente dos candidatos", () => {
+    expect(() => construirPreguntaDecision([cand("c1", "X1")])).toThrow();
+    expect(() => construirPreguntaDecision([cand("c1", "X1"), cand("c2", "X2"), cand("c3", "X3")])).toThrow();
   });
 
   it("asigna las claves en orden determinista, independiente del orden de llegada", () => {
@@ -80,11 +98,17 @@ describe("adaptador de Gemini Decision (tarea 6.4)", () => {
     expect(x).toEqual(y);
   });
 
-  it("empate exacto: gana la clave comodín (regla documentada de la API reproducida por el simulador)", async () => {
+  it("empate exacto entre las dos opciones: no es una selección (la API desempata alfabéticamente)", async () => {
     const p = construirPreguntaDecision([cand("c1", "X1"), cand("c2", "X2")]);
-    const d = new MockDecision("d", () => ({ tipo: "empate", claves: [CLAVE_NINGUNA, "c1", "c2"] }));
+    const d = new MockDecision("d", () => ({ tipo: "empate", claves: ["c1", "c2"] }));
     const nativa = await d.decidir({ imagenes: [], instrucciones: p.instrucciones, criterios: p.criterios, pregunta_id: PREGUNTA_ID, signal: new AbortController().signal });
-    expect(normalizarDecision(nativa, p)).toMatchObject({ utilizable: true, seleccion: "ninguna" });
+    expect(normalizarDecision(nativa, p)).toMatchObject({ utilizable: false, motivo: "empate_exacto" });
+  });
+
+  it("forma real registrada: choice c1 con probabilidades distintas es utilizable y provisional", () => {
+    const p = construirPreguntaDecision([cand("c1", "X1"), cand("c2", "X2")]);
+    const nativa = { answers: { [PREGUNTA_ID]: { type: "choice", choice: "c1", confidence: 0.6, probabilities: { c1: 0.6, c2: 0.4 } } }, usage: { total_input_tokens: 800, total_output_tokens: 0 } };
+    expect(normalizarDecision(nativa, p)).toMatchObject({ utilizable: true, seleccion: "c1" });
   });
 
   it("descarta probabilidades y confianza al normalizar", async () => {

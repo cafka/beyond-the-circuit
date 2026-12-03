@@ -43,8 +43,9 @@ export interface LimitesImagen {
 export const LIMITES_IMAGEN_POR_DEFECTO: LimitesImagen = {
   formatos: ["image/jpeg", "image/png", "image/webp"],
   maxBytes: 8 * 1024 * 1024,
-  minLadoMenor: 256,
-  minLadoMayor: 480,
+  // Valores validados con pruebas reales: imágenes de 261 × 575, 300 × 300 y 500 × 209 se identificaron bien.
+  minLadoMenor: 128,
+  minLadoMayor: 128,
   recomendadoLadoMenor: 480,
   recomendadoLadoMayor: 640,
 };

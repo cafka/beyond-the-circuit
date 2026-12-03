@@ -166,6 +166,80 @@ describe("comparador: estados y hallazgos (tarea 4)", () => {
   });
 });
 
+describe("comparador: refinamiento a partir de pruebas reales", () => {
+  it("la diferencia de familia es de clasificación: hallazgo, no contradicción, y no impide candidata_consistente", () => {
+    const r = cmp([reg("i1", A, placa({ familia: "Dev Board" })), reg("i1", B, placa({ familia: "Coral" }))]);
+    expect(r.contradicciones).toHaveLength(0);
+    expect(r.hallazgos).toContainEqual(expect.objectContaining({ tipo: "diferencia_de_clasificacion", atributo: "familia" }));
+    expect(r.conflicto_identidad).toBe(false);
+    expect(r.estado).toBe("candidata_consistente");
+  });
+
+  it("el atributo de clasificación se configura: sin «familia» en la lista, la diferencia vuelve a ser contradicción", () => {
+    const r = comparar({
+      observaciones: [reg("i1", A, placa({ familia: "Dev Board" })), reg("i1", B, placa({ familia: "Coral" }))],
+      fallos: [],
+      modelos: [A, B],
+      config: { ...cfg, atributos_clasificacion: [] },
+    });
+    expect(r.contradicciones).toContainEqual(expect.objectContaining({ atributo: "familia" }));
+  });
+
+  it("un candidato razonable frente a un modelo que no puede identificar: no hay conflicto arbitrable", () => {
+    const r = cmp([reg("i1", A, placa()), reg("i1", B, obs({ fabricante: "Ejemplo Labs" }))]);
+    expect(r.conflicto_identidad).toBe(false);
+    expect(r.estado).toBe("provisional");
+  });
+
+  it("dos propuestas contradictorias sobre la misma foto: conflicto arbitrable con exactamente dos candidatos", () => {
+    const r = cmp([reg("i1", A, placa()), reg("i1", B, placa({ modelo_comercial: "Placa Demo X2" }))]);
+    expect(r.conflicto_identidad).toBe(true);
+    expect(r.candidatos).toHaveLength(2);
+    expect(r.imagenes_conflicto).toEqual(["i1"]);
+    expect(r.posible_cambio_de_placa).toBe(false);
+  });
+
+  it("tres propuestas distintas: no es arbitrable", () => {
+    const r = cmp([
+      reg("i1", A, placa()),
+      reg("i1", B, placa({ modelo_comercial: "Placa Demo X2" })),
+      reg("i2", A, placa({ modelo_comercial: "Placa Demo X3" }), 2),
+    ]);
+    expect(r.conflicto_identidad).toBe(false);
+  });
+
+  it("fotos con identidades distintas: posible cambio de placa, no un conflicto entre modelos", () => {
+    const r = cmp([
+      reg("i1", A, placa(), 1),
+      reg("i1", B, placa(), 1),
+      reg("i2", A, placa({ modelo_comercial: "Placa Demo X2" }), 2),
+      reg("i2", B, placa({ modelo_comercial: "Placa Demo X2" }), 2),
+    ]);
+    expect(r.posible_cambio_de_placa).toBe(true);
+    expect(r.conflicto_identidad).toBe(false);
+    expect(r.evidencia_solicitada).toBeNull();
+    expect(r.estado).toBe("ambigua");
+  });
+
+  it("evidencias iguales de ambos modelos se agrupan con las dos procedencias", () => {
+    const e = { rasgo: "Serigrafía «DEMO»", ubicacion: "borde" };
+    const r = cmp([reg("i1", A, placa({ evidencia_visual: [e] })), reg("i1", B, placa({ evidencia_visual: [e, { rasgo: "USB-C", ubicacion: null }] }))]);
+    expect(r.evidencias).toHaveLength(2);
+    const g = r.evidencias.find((x) => x.rasgo === e.rasgo)!;
+    expect(g.procedencias).toEqual(expect.arrayContaining([{ modelo: A, imagen_id: "i1" }, { modelo: B, imagen_id: "i1" }]));
+    expect(g.procedencias).toHaveLength(2);
+    expect(r.evidencias.find((x) => x.rasgo === "USB-C")!.procedencias).toEqual([{ modelo: B, imagen_id: "i1" }]);
+  });
+
+  it("los accesorios añadidos se separan de las evidencias y componentes de la placa, con su procedencia", () => {
+    const r = cmp([reg("i1", A, placa({ accesorios_visibles: ["disipador", "ventilador"] })), reg("i1", B, placa({ accesorios_visibles: ["Disipador"] }))]);
+    expect(r.evidencias.every((e) => !/disipador|ventilador/i.test(e.rasgo))).toBe(true);
+    const d = r.accesorios.find((a) => /disipador/i.test(a.nombre))!;
+    expect(d.procedencias).toHaveLength(2);
+    expect(r.accesorios.find((a) => /ventilador/i.test(a.nombre))!.procedencias).toHaveLength(1);
+  });
+});
+
 describe("comparador: propiedades (tarea 4.5)", () => {
   const nombre = fc.constantFrom("Placa Demo X1", "Placa Demo X2", "placa-demo-x1", "Placa Demo X1 Pro", null);
   const variante = fc.constantFrom("con pines", "sin pines", null);
