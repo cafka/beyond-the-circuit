@@ -3,7 +3,7 @@ import { CONFIG_POR_DEFECTO } from "../src/config";
 import { arrancar, exigirAutorizacionReal } from "../src/arranque";
 import { clasificarError, crearClienteGemini, GeminiDecisionAdapter, GeminiProvider, type ClienteGemini } from "../src/proveedores/gemini";
 import { construirPreguntaDecision, normalizarDecision, PREGUNTA_ID } from "../src/proveedores/decisionAdapter";
-import { ErrorProveedor } from "../src/proveedores/tipos";
+import { ErrorProveedor, type RazonamientoModo, type SolicitudIdentificacion } from "../src/proveedores/tipos";
 import { validarRespuesta } from "../src/proveedores/validador";
 import { LedgerReal } from "../src/presupuesto/ledgerReal";
 import { placa } from "./helpers";
@@ -31,7 +31,7 @@ describe("GeminiProvider con el SDK sustituido por un doble (tarea 12.1, sin red
     expect(arg.config.responseMimeType).toBe("application/json");
     expect(arg.config.responseJsonSchema).toMatchObject({ type: "object", additionalProperties: false });
     expect(arg.config.maxOutputTokens).toBe(cfg.tokens.salida_max);
-    expect(arg.config.thinkingConfig).toEqual({ thinkingBudget: cfg.tokens.razonamiento_max });
+    expect(arg.config.thinkingConfig).toEqual({ thinkingLevel: "MEDIUM" });
     expect(validarRespuesta(r.contenido, cfg.contrato).ok).toBe(true);
   });
 
@@ -49,6 +49,60 @@ describe("GeminiProvider con el SDK sustituido por un doble (tarea 12.1, sin red
     const { cliente } = doble();
     const r = await new GeminiProvider("m", cliente, cfg).identificar({ imagen, idioma: "es", signal: new AbortController().signal, ronda: 1 });
     expect(r.uso).toEqual({ tokens_entrada: 1500, tokens_salida: 300, tokens_razonamiento: 100, por_modalidad: null, costo_informado_usd: null });
+  });
+
+  describe("modo de razonamiento (tarea 3.2/3.3)", () => {
+    const sol = (extra: Partial<SolicitudIdentificacion> = {}): SolicitudIdentificacion => ({ imagen, idioma: "es", signal: new AbortController().signal, ronda: 1, ...extra });
+    const conModo = (modo: RazonamientoModo) => {
+      const c = structuredClone(cfg);
+      c.razonamiento["gemini-3.8-flash"] = { niveles_admitidos: ["LOW", "MEDIUM", "HIGH"], modo: modo as never, salida_max_techo: 4096 };
+      return c;
+    };
+
+    it("nivel: envía thinkingLevel y nunca thinkingBudget; describir lo informa", async () => {
+      const c = conModo({ tipo: "nivel", nivel: "LOW" });
+      const { cliente, generate } = doble();
+      const p = new GeminiProvider("gemini-3.8-flash", cliente, c);
+      await p.identificar(sol());
+      expect(generate.mock.calls[0]![0]!.config.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+      expect(p.describir(sol()).razonamiento_config).toEqual({ tipo: "nivel", nivel: "LOW" });
+      expect(p.describir(sol()).parametros).toMatchObject({ thinkingConfig: { thinkingLevel: "LOW" } });
+    });
+
+    it("omitir: no envía thinkingConfig", async () => {
+      const c = conModo({ tipo: "omitir" });
+      const { cliente, generate } = doble();
+      const p = new GeminiProvider("gemini-3.8-flash", cliente, c);
+      await p.identificar(sol());
+      expect("thinkingConfig" in generate.mock.calls[0]![0]!.config).toBe(false);
+      expect(p.describir(sol()).razonamiento_config).toEqual({ tipo: "omitir" });
+    });
+
+    it("presupuesto configurado: envía thinkingBudget sin thinkingLevel", async () => {
+      const c = conModo({ tipo: "presupuesto", tokens: cfg.tokens.razonamiento_max });
+      const { cliente, generate } = doble();
+      const p = new GeminiProvider("gemini-3.8-flash", cliente, c);
+      await p.identificar(sol());
+      const tc = generate.mock.calls[0]![0]!.config.thinkingConfig as Record<string, unknown>;
+      expect(tc).toHaveProperty("thinkingBudget");
+      expect(tc).not.toHaveProperty("thinkingLevel");
+      expect(p.describir(sol()).razonamiento_config).toEqual({ tipo: "presupuesto", tokens: tc.thinkingBudget });
+    });
+
+    it("el ajuste por llamada reemplaza razonamiento y salida_max, y describir lo refleja", async () => {
+      const { cliente, generate } = doble();
+      const p = new GeminiProvider("gemini-3.8-flash", cliente, cfg);
+      const s = sol({ ajuste: { razonamiento: { tipo: "nivel", nivel: "MEDIUM" }, salida_max: 3000 } });
+      await p.identificar(s);
+      const config = generate.mock.calls[0]![0]!.config;
+      expect(config.thinkingConfig).toEqual({ thinkingLevel: "MEDIUM" });
+      expect(config.maxOutputTokens).toBe(3000);
+      const d = p.describir(s);
+      expect(d.razonamiento_config).toEqual({ tipo: "nivel", nivel: "MEDIUM" });
+      expect(d.salida_max).toBe(3000);
+      // Sin ajuste, la siguiente llamada vuelve a la configuración.
+      expect(p.describir(sol()).salida_max).toBe(cfg.tokens.salida_max);
+    });
   });
 
   it("clasifica los errores del SDK", () => {

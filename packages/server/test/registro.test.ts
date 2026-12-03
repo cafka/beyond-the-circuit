@@ -7,7 +7,8 @@ import { crearRegistro } from "../src/arranque";
 import { BudgetGuard } from "../src/presupuesto/budgetGuard";
 import { Orquestador } from "../src/orquestador";
 import { clasificarError, GeminiProvider, statusDe, type ClienteGemini } from "../src/proveedores/gemini";
-import { MockDecision, MockProvider, type Fixture } from "../src/proveedores/mock";
+import { RegistroConsultaSchema } from "@btc/shared";
+import { MockDecision, MockProvider, SALIDA_MAX_SIMULADA, type Fixture } from "../src/proveedores/mock";
 import { ARCHIVO_ACTUAL, ARCHIVO_DIAGNOSTICO, Registro, type Evento, type Nivel } from "../src/registro/registro";
 import { sanear } from "../src/registro/sanear";
 import { crearSesion, type ImagenSesion } from "../src/sesion";
@@ -184,6 +185,28 @@ describe("registro de una identificación completa (orquestador)", () => {
     expect(Object.keys(fin)).toEqual(expect.arrayContaining(["duracion_ms", "tokens_entrada", "tokens_salida", "tokens_razonamiento", "costo_estimado_usd", "costo_calculado_usd", "costo_informado_usd"]));
   });
 
+  it("registra salida_max y una huella de parámetros igual en dos intentos idénticos, y la muestra en el diagnóstico", async () => {
+    const { orq, sesion, img, reg } = montar(
+      () => ({ tipo: "crudo", contenido: { ...placa(), presencia_de_placa: "sí" } }),
+      () => ({ tipo: "ok", observacion: placa() }),
+    );
+    await orq.ejecutarRonda(sesion, img);
+    const finesA = leer().filter((e) => e.evento === "inferencia_fin" && e.datos.modelo === A && e.datos.tipo === "identificacion");
+    expect(finesA.length).toBeGreaterThanOrEqual(2);
+    expect(finesA[0]!.datos.salida_max).toBe(SALIDA_MAX_SIMULADA);
+    expect(finesA[0]!.datos.huella_parametros).toMatch(/^[0-9a-f]{16}$/);
+    expect(finesA[1]!.datos.huella_parametros).toBe(finesA[0]!.datos.huella_parametros);
+    const huellaB = leer().find((e) => e.evento === "inferencia_fin" && e.datos.modelo === B)!.datos.huella_parametros;
+    expect(huellaB).not.toBe(finesA[0]!.datos.huella_parametros);
+    const registros = sesion.consultas.filter((c) => c.tipo === "identificacion");
+    expect(registros.every((c) => RegistroConsultaSchema.safeParse(c).success)).toBe(true);
+    expect(registros.every((c) => c.salida_max === SALIDA_MAX_SIMULADA && typeof c.huella_parametros === "string")).toBe(true);
+    reg.escribirDiagnostico("sesion-1");
+    const md = readFileSync(join(dir, ARCHIVO_DIAGNOSTICO), "utf8");
+    expect(md).toContain("| Razonamiento | salida_max | Huella |");
+    expect(md).toContain(String(finesA[0]!.datos.huella_parametros));
+  });
+
   it("registra la invocación y el resultado de Gemini Decision", async () => {
     const { orq, sesion, img } = montar(() => ({ tipo: "ok", observacion: placa() }), () => ({ tipo: "ok", observacion: placa({ modelo_comercial: "Placa Demo X2" }) }));
     await orq.ejecutarRonda(sesion, img);
@@ -214,5 +237,13 @@ describe("GeminiProvider: descripción de la solicitud para el registro", () => 
     expect(d.parametros).toMatchObject({ modelo: "gemini-x", responseMimeType: "application/json" });
     expect(JSON.stringify(d.parametros)).toContain("1234 bytes");
     expect(d.prompt).toMatch(/JSON object/);
+  });
+
+  it("informa el razonamiento y el límite de salida enviados", () => {
+    const cliente = { models: { generateContent: async () => ({}) }, decisions: { create: async () => ({}) } } as unknown as ClienteGemini;
+    const cfg = configPrueba();
+    const d = new GeminiProvider("gemini-x", cliente, cfg).describir({ imagen: { id: "i", bytes: new Uint8Array(1), mime: "image/png" }, idioma: "es", signal: new AbortController().signal, ronda: 1 });
+    expect(d.razonamiento_config).toEqual({ tipo: "presupuesto", tokens: cfg.tokens.razonamiento_max });
+    expect(d.salida_max).toBe(cfg.tokens.salida_max);
   });
 });

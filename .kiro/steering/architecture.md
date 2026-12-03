@@ -61,6 +61,10 @@ La elección del modelo 3D y su nivel de detalle debe derivarse de fuentes y med
 
 Los modelos serán configurables e intercambiables. Verificar sus identificadores reales, disponibilidad y tarifas antes de invocar las APIs. Diseñar límites configurables de tiempo, reintentos y gasto; registrar por consulta modelo, duración, tokens y costo cuando estén disponibles. No inferir costo a partir de la latencia. No ejecutar llamadas pagas ni investigaciones redundantes sin autorización explícita de la usuaria. Usar proveedores simulados para las pruebas deterministas; separar las pruebas reales de integración y autorizarlas expresamente. No afirmar que una prueba omitida o simulada valida una integración real.
 
+### 7.2. Ejecución de validaciones en Windows
+
+Ejecutar desde la raíz del repositorio. Al inicio de cada nueva sesión de ejecución que necesite Node o npm, establecer `$env:Path = "$PWD\.tools\node;$env:Path"` y, a continuación, usar el comando incluido `.\.tools\node\npm.cmd`. Los scripts de prueba de los paquetes ya incluyen `--run`; pasar únicamente la ruta de la prueba después de `--`, usando rutas correctas para el directorio de trabajo. Limitar las validaciones enfocadas a 120 segundos. Ante fallos repetidos de la herramienta, detener los reintentos y proporcionar el comando manual exacto.
+
 ## 8. Evidencia existente y decisiones aún abiertas
 
 Las pruebas comparativas de Gemini, los errores de reconocimiento de la Coral, los casos con disipador, las discrepancias de modelo y los problemas con Structured Outputs se registraron en una bitácora de trabajo. Fuente interna: https://docs.google.com/document/d/1kgyRejqKl3aNa5VOmMjXLp71IEdhWO_5Zql253FBR5g/edit  

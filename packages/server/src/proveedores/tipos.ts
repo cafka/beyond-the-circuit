@@ -1,4 +1,4 @@
-import type { Idioma } from "@btc/shared";
+import type { Idioma, RazonamientoConfig } from "@btc/shared";
 
 /** Uso informado por el proveedor (null si no lo informa). */
 export interface UsoTokens {
@@ -25,6 +25,16 @@ export interface SolicitudIdentificacion {
   /** Solo lo usan los proveedores simulados para elegir un escenario; los reales lo ignoran. */
   escenario?: string;
   ronda: number;
+  /** Ajuste puntual de esta llamada (p. ej. reintento por truncamiento); lo aplica el proveedor real. */
+  ajuste?: AjusteSolicitud;
+}
+
+/** Modo de razonamiento de una solicitud (mismo formato que se registra). */
+export type RazonamientoModo = RazonamientoConfig;
+
+export interface AjusteSolicitud {
+  razonamiento?: RazonamientoModo;
+  salida_max?: number;
 }
 
 /** Respuesta cruda: el contenido aún no está validado contra el esquema. */
@@ -44,6 +54,10 @@ export interface DescripcionSolicitud {
   parametros_completos?: Record<string, unknown>;
   /** Prompt completo (solo modo diagnóstico). */
   prompt?: string;
+  /** Razonamiento enviado (null si no aplica). Si se omite, no se informa. */
+  razonamiento_config?: RazonamientoConfig | null;
+  /** Límite de tokens de salida enviado (null si no aplica). */
+  salida_max?: number | null;
 }
 
 /**

@@ -1,12 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
 import { observacionJsonSchemaServicio } from "@btc/shared";
-import type { Config } from "../config";
+import { razonamientoDe, type Config } from "../config";
 import { construirPromptIdentificacion } from "./prompt";
 import {
   ErrorProveedor,
   type DecisionPort,
   type DescripcionSolicitud,
   type ModelProvider,
+  type RazonamientoModo,
   type RespuestaDecisionNativa,
   type RespuestaProveedor,
   type SolicitudDecisionNativa,
@@ -29,7 +30,8 @@ interface ConfigGeneracion {
   responseMimeType: string;
   responseJsonSchema: unknown;
   maxOutputTokens: number;
-  thinkingConfig?: { thinkingBudget?: number };
+  /** Budget y level son excluyentes: nunca se envían juntos. */
+  thinkingConfig?: { thinkingBudget: number } | { thinkingLevel: string };
   abortSignal?: AbortSignal;
 }
 
@@ -100,20 +102,32 @@ export class GeminiProvider implements ModelProvider {
     return construirPromptIdentificacion(s.idioma, this.cfg.contrato);
   }
 
-  private configuracion(): Omit<ConfigGeneracion, "abortSignal"> {
-    return {
+  /** Modo de razonamiento efectivo: ajuste de la llamada o, si no hay, el configurado para el modelo. */
+  private razonamiento(s: SolicitudIdentificacion): RazonamientoModo {
+    return s.ajuste?.razonamiento ?? razonamientoDe(this.cfg, this.modelo).modo;
+  }
+
+  private salidaMax(s: SolicitudIdentificacion): number {
+    return s.ajuste?.salida_max ?? this.cfg.tokens.salida_max;
+  }
+
+  private configuracion(s: SolicitudIdentificacion): Omit<ConfigGeneracion, "abortSignal"> {
+    const modo = this.razonamiento(s);
+    const base = {
       responseMimeType: "application/json",
       // Esquema sin límites de tamaño: el servicio rechaza los límites anidados por «demasiados
       // estados». Los límites se exigen al validar la respuesta (validarRespuesta).
       responseJsonSchema: observacionJsonSchemaServicio(this.cfg.contrato),
-      maxOutputTokens: this.cfg.tokens.salida_max,
-      // T0-b: el límite de razonamiento se configura aparte; la estimación suma ambos.
-      thinkingConfig: { thinkingBudget: this.cfg.tokens.razonamiento_max },
+      maxOutputTokens: this.salidaMax(s),
     };
+    // El razonamiento se traduce solo según el modo configurado, sin condiciones por modelo.
+    if (modo.tipo === "nivel") return { ...base, thinkingConfig: { thinkingLevel: modo.nivel } };
+    if (modo.tipo === "presupuesto") return { ...base, thinkingConfig: { thinkingBudget: modo.tokens } };
+    return base;
   }
 
   describir(s: SolicitudIdentificacion): DescripcionSolicitud {
-    const { responseJsonSchema, ...resto } = this.configuracion();
+    const { responseJsonSchema, ...resto } = this.configuracion(s);
     const prompt = this.prompt(s);
     const esquema = responseJsonSchema as { properties?: Record<string, unknown> };
     return {
@@ -127,6 +141,8 @@ export class GeminiProvider implements ModelProvider {
       },
       parametros_completos: { modelo: this.modelo, config: { ...resto, responseJsonSchema } },
       prompt,
+      razonamiento_config: this.razonamiento(s),
+      salida_max: this.salidaMax(s),
     };
   }
 
@@ -135,7 +151,7 @@ export class GeminiProvider implements ModelProvider {
       const r = await this.cliente.models.generateContent({
         model: this.modelo,
         contents: [{ role: "user", parts: [{ text: this.prompt(s) }, { inlineData: { mimeType: s.imagen.mime, data: base64(s.imagen.bytes) } }] }],
-        config: { ...this.configuracion(), abortSignal: s.signal },
+        config: { ...this.configuracion(s), abortSignal: s.signal },
       });
       const u = r.usageMetadata;
       const uso: UsoTokens | null = u
@@ -185,6 +201,8 @@ export class GeminiDecisionAdapter implements DecisionPort {
       },
       parametros_completos: { instrucciones: s.instrucciones, criterios: s.criterios },
       prompt: s.instrucciones,
+      razonamiento_config: null,
+      salida_max: null,
     };
   }
 

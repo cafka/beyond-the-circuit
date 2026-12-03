@@ -1,0 +1,851 @@
+{
+  "pbtResults": {
+    "3.4 Write the property test for contract serialization": {
+      "status": "passed",
+      "lastRunTimestamp": 1796303122488
+    }
+  },
+  "executionHistory": {
+    "1. Execution precondition and baseline checkpoint - Confirm the approved C–G starting state": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289911850
+      },
+      {
+        "executionId": "5112cc3d-1c97-4639-8c3f-e1691aeec445",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796290206583
+      },
+      {
+        "executionId": "7a301e08-5f9d-42df-93a1-198f0c6c5d35",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796292016826
+      },
+      {
+        "executionId": "7a301e08-5f9d-42df-93a1-198f0c6c5d35",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796292440206
+      }
+    ],
+    "2.1 Add the required runtime and development dependencies and create package-local catalog directories": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289912013
+      },
+      {
+        "executionId": "7a301e08-5f9d-42df-93a1-198f0c6c5d35",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796292471955
+      },
+      {
+        "executionId": "5fbea40a-096a-42e6-86f9-2885fbf0d48e",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796293934741
+      }
+    ],
+    "2.2 Add shared deterministic test utilities": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289912160
+      },
+      {
+        "executionId": "5fbea40a-096a-42e6-86f9-2885fbf0d48e",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796293970024
+      },
+      {
+        "executionId": "5fbea40a-096a-42e6-86f9-2885fbf0d48e",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796294118853
+      }
+    ],
+    "3.1 Implement evidence, identity, source, artifact, and analysis schemas in `packages/shared/src/catalog`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289912339
+      },
+      {
+        "executionId": "5fbea40a-096a-42e6-86f9-2885fbf0d48e",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796294197086
+      },
+      {
+        "executionId": "f14768d0-fb99-43b6-85dc-4bf5219bb3f1",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796301474069
+      },
+      {
+        "executionId": "f14768d0-fb99-43b6-85dc-4bf5219bb3f1",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796301482836
+      },
+      {
+        "executionId": "5565c29f-2db2-4fdf-8b12-b949a4e1765c",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796302424879
+      },
+      {
+        "executionId": "5565c29f-2db2-4fdf-8b12-b949a4e1765c",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796302427883
+      }
+    ],
+    "3.2 Implement geometry, component mapping, educational card, and viewer projection schemas": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289912496
+      },
+      {
+        "executionId": "5fbea40a-096a-42e6-86f9-2885fbf0d48e",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796294197315
+      },
+      {
+        "executionId": "f14768d0-fb99-43b6-85dc-4bf5219bb3f1",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796301475062
+      },
+      {
+        "executionId": "f14768d0-fb99-43b6-85dc-4bf5219bb3f1",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796301483333
+      }
+    ],
+    "3.3 Implement operation, preflight, authorization, ledger, validation, job, and HTTP schemas": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289912629
+      },
+      {
+        "executionId": "5fbea40a-096a-42e6-86f9-2885fbf0d48e",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796294195973
+      },
+      {
+        "executionId": "f14768d0-fb99-43b6-85dc-4bf5219bb3f1",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796301474626
+      },
+      {
+        "executionId": "761a9c3f-bee5-4c8b-bfe2-ed5cec1f9997",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796301824407
+      },
+      {
+        "executionId": "5565c29f-2db2-4fdf-8b12-b949a4e1765c",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796302385008
+      }
+    ],
+    "3.4 Write the property test for contract serialization": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289912765
+      },
+      {
+        "executionId": "5565c29f-2db2-4fdf-8b12-b949a4e1765c",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796302436116
+      },
+      {
+        "executionId": "cdbfcd2f-53b4-4424-b0c3-da40521cb628",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796303136930
+      }
+    ],
+    "4.1 Implement the SQLite connection port and migrations `001_catalog_core` and `002_artifacts_and_evidence`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289913047
+      },
+      {
+        "executionId": "cdbfcd2f-53b4-4424-b0c3-da40521cb628",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796303176552
+      },
+      {
+        "executionId": "b5403090-85e5-44d1-9e5c-c5c7eac8fa75",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796303523823
+      }
+    ],
+    "4.2 Implement migrations `003_geometry_and_education` and `004_operations_and_validation`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289913178
+      },
+      {
+        "executionId": "b5403090-85e5-44d1-9e5c-c5c7eac8fa75",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796303535864
+      },
+      {
+        "executionId": "2ae27143-2a5f-4fde-97a2-f5358a336920",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304420760
+      }
+    ],
+    "4.3 Implement analysis, evidence, source, provenance, and artifact metadata repositories": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289913314
+      },
+      {
+        "executionId": "2ae27143-2a5f-4fde-97a2-f5358a336920",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304433957
+      },
+      {
+        "executionId": "c11a8b27-d7fe-4987-b302-05dc784e2850",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796305390533
+      }
+    ],
+    "4.4 Implement geometry, education, catalog, and immutable-version repositories": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289913450
+      },
+      {
+        "executionId": "2ae27143-2a5f-4fde-97a2-f5358a336920",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304432477
+      },
+      {
+        "executionId": "47107e74-0202-4190-a3d9-97fc56f2a2ec",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304887961
+      },
+      {
+        "executionId": "47107e74-0202-4190-a3d9-97fc56f2a2ec",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304889531
+      },
+      {
+        "executionId": "47107e74-0202-4190-a3d9-97fc56f2a2ec",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796305179875
+      }
+    ],
+    "4.5 Implement job, idempotency, operation, preflight, budget, credit, and validation repositories": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289913737
+      },
+      {
+        "executionId": "2ae27143-2a5f-4fde-97a2-f5358a336920",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304432862
+      },
+      {
+        "executionId": "47107e74-0202-4190-a3d9-97fc56f2a2ec",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304888303
+      },
+      {
+        "executionId": "47107e74-0202-4190-a3d9-97fc56f2a2ec",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796304890065
+      },
+      {
+        "executionId": "c11a8b27-d7fe-4987-b302-05dc784e2850",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796305298327
+      },
+      {
+        "executionId": "c11a8b27-d7fe-4987-b302-05dc784e2850",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796305299531
+      },
+      {
+        "executionId": "c11a8b27-d7fe-4987-b302-05dc784e2850",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796305390899
+      }
+    ],
+    "4.6 Write deterministic SQLite repository integration tests": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289914027
+      },
+      {
+        "executionId": "c11a8b27-d7fe-4987-b302-05dc784e2850",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796305406149
+      }
+    ],
+    "5.1 Implement `ArtifactStore`, `LocalArtifactStore`, and an in-memory contract-test store": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289914321
+      }
+    ],
+    "5.2 Coordinate pending activation, integrity verification, quarantine, and partial failures with metadata": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289914490
+      }
+    ],
+    "5.3 Write the property test for content addressing and safe activation": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289914694
+      }
+    ],
+    "6.1 Implement the shared operational recorder and secret sanitizer": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289914928
+      }
+    ],
+    "6.2 Implement `BudgetGuard` and the atomic SQLite credit ledger": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289915207
+      }
+    ],
+    "6.3 Write the property test for authorization and ledger conservation": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289915362
+      }
+    ],
+    "6.4 Write the property test for usage-based cost": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289915571
+      }
+    ],
+    "6.5 Write the property test for secret boundaries": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289915841
+      }
+    ],
+    "7.1 Implement `AnalysisIngestor` and versioned job transitions": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289916145
+      }
+    ],
+    "7.2 Implement `IdentityVerifier` with distinct identity dimensions": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289916410
+      }
+    ],
+    "7.3 Implement `EvidenceNormalizer`, `EvidenceResolver`, inference rules, and contradiction resolution": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289916656
+      }
+    ],
+    "7.4 Write the property test for uncertainty-preserving ingestion": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289916851
+      }
+    ],
+    "7.5 Write the property test for missing or unsupported identification input": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289917091
+      }
+    ],
+    "7.6 Write the property test for identity dimensions": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289917352
+      }
+    ],
+    "7.7 Write the property test for conservative evidence resolution": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289917557
+      }
+    ],
+    "7.8 Write the property test for append-only contradiction resolution": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289917701
+      }
+    ],
+    "7.9 Write the property test for local completeness": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289917861
+      }
+    ],
+    "8.1 Implement `DocumentationPlanner`, `SourceAdapter`, and source-inspection contracts": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289918036
+      }
+    ],
+    "8.2 Implement configurable official-publisher adapters and Raspberry Pi fixture descriptors through the generic path": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289918293
+      }
+    ],
+    "8.3 Implement the authorization-bound `ResourceRetriever` HTTP adapter": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289918460
+      }
+    ],
+    "8.4 Implement source finding normalization and provenance links": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289918623
+      }
+    ],
+    "8.5 Write the property test for official-first scheduling": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289918909
+      }
+    ],
+    "8.6 Write deterministic safe-retrieval adapter tests": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289919080
+      }
+    ],
+    "9. Checkpoint - Validate ingestion, persistence, artifacts, and source planning": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289919288
+      }
+    ],
+    "10.1 Implement CAD discovery/status reduction and geometry source selection": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289919646
+      }
+    ],
+    "10.2 Implement the backend `CadConverter` port and isolated process adapter": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289919842
+      }
+    ],
+    "10.3 Implement `GlbValidator`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289920074
+      }
+    ],
+    "10.4 Implement `PartialGeometryBuilder`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289920306
+      }
+    ],
+    "10.5 Write the property test for CAD absence semantics": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289920514
+      }
+    ],
+    "10.6 Write the property test for geometry source priority": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289920767
+      }
+    ],
+    "10.7 Write the property test for evidence-backed fallback detail": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289921013
+      }
+    ],
+    "10.8 Write the property test for conversion records": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289921233
+      }
+    ],
+    "11.1 Implement versioned key-component manifests and validated mesh mappings": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289921511
+      }
+    ],
+    "11.2 Implement `EducationalCardCompiler`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289921789
+      }
+    ],
+    "11.3 Implement `ViewerProjection`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289922174
+      }
+    ],
+    "11.4 Write the property test for mapping uniqueness": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289922305
+      }
+    ],
+    "11.5 Write the property test for educational evidence truth": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289922518
+      }
+    ],
+    "12.1 Implement `CatalogMatcher`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289922839
+      }
+    ],
+    "12.2 Implement transactional `CatalogPublisher`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289923039
+      }
+    ],
+    "12.3 Implement `ReanalysisService`": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289923191
+      }
+    ],
+    "12.4 Write the property test for sound catalog matching": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289923360
+      }
+    ],
+    "12.5 Write the property test for isolated reanalysis history": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289923534
+      }
+    ],
+    "13.1 Implement analysis creation, status, and reanalysis routes": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289923716
+      }
+    ],
+    "13.2 Implement catalog entry, viewer, and evidence routes": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289923888
+      }
+    ],
+    "13.3 Implement the controlled artifact route": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289924070
+      }
+    ],
+    "13.4 Implement validation request/status routes": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289924277
+      }
+    ],
+    "13.5 Write deterministic Fastify contract and integration tests": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289924561
+      }
+    ],
+    "14.1 Implement the catalog API client and `BoardCatalogView` state shell": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289924894
+      }
+    ],
+    "14.2 Implement `ThreeJSViewer` resource loading and lifecycle": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289925096
+      }
+    ],
+    "14.3 Implement accessible selection and face interaction": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289925323
+      }
+    ],
+    "14.4 Implement educational cards, evidence panel, source links, localization, and coverage notices": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289925606
+      }
+    ],
+    "14.5 Write the property test for face switching": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289925897
+      }
+    ],
+    "14.6 Write deterministic React interaction and accessibility tests": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289926031
+      }
+    ],
+    "15.1 Add the versioned Raspberry Pi 5 fixture set and key-component manifest": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289926346
+      }
+    ],
+    "15.2 Implement the generic coverage readiness evaluator and itemized simulated pre-gate report": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289926633
+      }
+    ],
+    "15.3 Write generated tests for exact simulated pre-gate manifest coverage": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289926924
+      }
+    ],
+    "15.4 Implement the named deterministic scenario matrix": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289927102
+      }
+    ],
+    "15.5 Write the property test for truthful validation categories": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289927282
+      }
+    ],
+    "16.1 Implement `ValidationCoordinator` fingerprinting, cache reuse, and single-flight execution": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289927466
+      }
+    ],
+    "16.2 Record hook requests, validation requests, cache hits, trigger sets, and one final result": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289927723
+      }
+    ],
+    "16.3 Route existing checkpoint and hook entry points through the coordinator": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289928301
+      }
+    ],
+    "16.4 Write the property test for exact validation deduplication": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289928527
+      }
+    ],
+    "16.5 Write the property test for validation aggregation": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289928742
+      }
+    ],
+    "16.6 Write deterministic validation-coordinator and hook integration tests": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289928915
+      }
+    ],
+    "17.1 Implement the application orchestration from ingestion through publication": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289929076
+      }
+    ],
+    "17.2 Wire migrations, repositories, artifact storage, adapters, services, and catalog routes into Fastify startup": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289929254
+      }
+    ],
+    "17.3 Wire the React catalog route to the Fastify contracts and artifact endpoint": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289929471
+      }
+    ],
+    "17.4 Add package commands for deterministic catalog validation and opt-in real E2E": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289929655
+      }
+    ],
+    "17.5 Implement and run the deterministic simulated Raspberry Pi 5 E2E through the completed vertical slice": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289929832
+      }
+    ],
+    "18. Checkpoint - Pass the deterministic Raspberry Pi 5 readiness check": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289930025
+      }
+    ],
+    "19.1 Implement `RealE2EPreflightCoordinator`, the fail-closed real E2E command, and manifest/authorization parsers": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289930218
+      }
+    ],
+    "19.2 Write the property test for exact offline preflight ordering": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289930474
+      }
+    ],
+    "19.3 Write the property test for real gate admission and complete coverage": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289930651
+      }
+    ],
+    "19.4 Write deterministic tests for the real runner, preflight, reservation, and real-run admission failures": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289930864
+      }
+    ],
+    "19.5 Generate and review the required offline Raspberry Pi 5 preflight manifest before requesting real authorization": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289931111
+      }
+    ],
+    "19.6 Execute the automated real Raspberry Pi 5 E2E only after manifest review and a new separate authorization": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289931422
+      }
+    ],
+    "20. First acceptance checkpoint - Preserve the real Raspberry Pi 5 `First_Acceptance_Gate` result": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289931746
+      }
+    ],
+    "22. Final checkpoint - Confirm the accepted slice remains reproducible": [
+      {
+        "executionId": "fbde83be-45e2-4748-8289-6c1575ad63d0",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796289931900
+      }
+    ],
+    "2. Prepare the catalog module boundaries and deterministic test support": [
+      {
+        "executionId": "5fbea40a-096a-42e6-86f9-2885fbf0d48e",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796294119254
+      }
+    ],
+    "3. Define versioned contracts and strict schemas": [
+      {
+        "executionId": "cdbfcd2f-53b4-4424-b0c3-da40521cb628",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796303137210
+      }
+    ]
+  }
+}

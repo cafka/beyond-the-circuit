@@ -13,12 +13,27 @@ $dirs = if ($Spec) { @(Get-Item (Join-Path $base $Spec)) } elseif (Test-Path $ba
 
 foreach ($d in $dirs) {
   $n = $d.Name
-  foreach ($f in @("requirements.md", "design.md", "tasks.md")) {
+  # Bugfix Spec nativa: bugfix.md sustituye a requirements.md (secciones 1 Defecto, 2 Esperado, 3 Sin cambios).
+  $esBugfix = (Test-Path (Join-Path $d.FullName "bugfix.md")) -and -not (Test-Path (Join-Path $d.FullName "requirements.md"))
+  foreach ($f in @($(if ($esBugfix) { "bugfix.md" } else { "requirements.md" }), "design.md", "tasks.md")) {
     if (-not (Test-Path (Join-Path $d.FullName $f))) { $errores.Add("${n}: falta $f") }
   }
   $req = Join-Path $d.FullName "requirements.md"
   $criterios = @{}
-  if (Test-Path $req) {
+  if ($esBugfix) {
+    $bug = Join-Path $d.FullName "bugfix.md"
+    foreach ($l in Get-Content $bug -Encoding utf8) {
+      if ($l -match '^(\d+)\.(\d+)\s+(WHEN|IF|WHILE|WHERE)\b') {
+        $s = $Matches[1]; if (-not $criterios.ContainsKey($s)) { $criterios[$s] = @() }
+        $criterios[$s] += $Matches[2]
+        if ($s -eq "2" -and $l -notmatch '\bSHALL\b') { $errores.Add("${n}: comportamiento esperado $s.$($Matches[2]) sin SHALL") }
+        if ($s -eq "3" -and $l -notmatch 'SHALL CONTINUE TO') { $errores.Add("${n}: comportamiento sin cambios $s.$($Matches[2]) sin SHALL CONTINUE TO") }
+      }
+    }
+    foreach ($s in @("1", "2", "3")) { if (-not $criterios.ContainsKey($s)) { $errores.Add("${n}: bugfix.md sin elementos en la sección $s") } }
+    $req = $null
+  }
+  if ($req -and (Test-Path $req)) {
     $actual = $null; $enCriterios = $false; $historia = @{}
     foreach ($l in Get-Content $req -Encoding utf8) {
       if ($l -match '^###\s+(Requisito|Requirement)\s+(\d+)') { $actual = $Matches[2]; $criterios[$actual] = @(); $enCriterios = $false; continue }

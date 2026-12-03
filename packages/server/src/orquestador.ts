@@ -1,16 +1,27 @@
+import { createHash } from "node:crypto";
 import {
   SCHEMA_VERSION,
   type Candidato,
   type IdentificationResult,
   type ObservacionModelo,
+  type RazonamientoConfig,
   type RegistroConsulta,
 } from "@btc/shared";
 import { comparar, type ResultadoComparacion } from "./comparador/comparador";
-import { costoUsd, estimarDecision, estimarIdentificacion, tarifaVigente, type Config } from "./config";
+import { costoUsd, estimarDecision, estimarIdentificacion, razonamientoDe, tarifaVigente, type Config } from "./config";
+import { calcularAjusteTruncamiento } from "./proveedores/ajusteTruncamiento";
 import type { BudgetGuard, Desenlace, Reserva } from "./presupuesto/budgetGuard";
 import { construirPreguntaDecision, normalizarDecision, PREGUNTA_ID, usoDesdeNativa } from "./proveedores/decisionAdapter";
 import { construirPromptIdentificacion } from "./proveedores/prompt";
-import { ErrorProveedor, type DecisionPort, type ModelProvider, type UsoTokens } from "./proveedores/tipos";
+import {
+  ErrorProveedor,
+  type AjusteSolicitud,
+  type DecisionPort,
+  type DescripcionSolicitud,
+  type ModelProvider,
+  type SolicitudIdentificacion,
+  type UsoTokens,
+} from "./proveedores/tipos";
 import { validarRespuesta } from "./proveedores/validador";
 import { RegistroNulo, type Registro } from "./registro/registro";
 import { crearSesion, type ImagenSesion, type Sesion } from "./sesion";
@@ -26,6 +37,24 @@ export interface DependenciasOrquestador {
   esperar?: (ms: number) => Promise<void>;
 }
 
+interface ParametrosConsulta {
+  razonamiento_config: RazonamientoConfig | null;
+  salida_max: number | null;
+  huella_parametros: string;
+}
+
+/** Parámetros enviados a una consulta y su huella (sha256 corto de modelo, razonamiento, salida_max y prompt). */
+export function parametrosDeConsulta(modelo: string, desc: DescripcionSolicitud | undefined, prompt: string): ParametrosConsulta {
+  const razonamiento_config = desc?.razonamiento_config ?? null;
+  const salida_max = desc?.salida_max ?? null;
+  const prompt_sha = createHash("sha256").update(prompt).digest("hex");
+  const huella_parametros = createHash("sha256")
+    .update(JSON.stringify({ modelo, razonamiento_config, salida_max, prompt_sha }))
+    .digest("hex")
+    .slice(0, 16);
+  return { razonamiento_config, salida_max, huella_parametros };
+}
+
 export type ResultadoRonda = { tipo: "ok" } | { tipo: "fallo_total" };
 
 type ResultadoConsulta =
@@ -34,7 +63,13 @@ type ResultadoConsulta =
 
 type ResultadoIntento =
   | { tipo: "ok"; observacion: ObservacionModelo }
-  | { tipo: "fallo"; reintentable: boolean; motivo: "error" | "tiempo_agotado" };
+  | {
+      tipo: "fallo";
+      reintentable: boolean;
+      motivo: "error" | "tiempo_agotado";
+      /** Presente solo si la respuesta no validó por truncamiento (MAX_TOKENS): ajuste propuesto y huella del intento. */
+      truncamiento?: { ajuste: AjusteSolicitud | null; huella: string };
+    };
 
 /**
  * Orquestador (design.md §1, §7, §8, §9): ejecuta una ronda por fotografía nueva.
@@ -243,6 +278,7 @@ export class Orquestador {
         ...(sesion.escenario ? { escenario: sesion.escenario } : {}),
       };
       const desc = this.d.decision.describir?.(solicitud);
+      const parametrosDecision = parametrosDeConsulta(modelo, desc, pregunta.instrucciones);
       this.registro.info(
         "inferencia_inicio",
         {
@@ -272,7 +308,7 @@ export class Orquestador {
         const costo = this.costoConUso(modelo, uso);
         this.liquidarYRegistrar(sesion, reserva, "decision", imagenes.map((i) => i.id), inicio, uso, intento,
           normalizada.utilizable ? { tipo: "exito", costo_con_usage_usd: costo } : { tipo: "respuesta_invalida", costo_con_usage_usd: costo },
-          normalizada.utilizable ? "ok" : "esquema_invalido");
+          normalizada.utilizable ? "ok" : "esquema_invalido", null, { parametros: parametrosDecision });
         if (!normalizada.utilizable) continue;
         return this.aplicarArbitraje(sesion, cmp, normalizada.seleccion);
       } catch (e) {
@@ -292,7 +328,7 @@ export class Orquestador {
             ? { tipo: "rechazo_previo_confirmado" }
             : { tipo: "error_procesamiento" };
         this.liquidarYRegistrar(sesion, reserva, "decision", imagenes.map((i) => i.id), inicio, uso, intento, desenlace,
-          abortada ? "tiempo_agotado" : "error", http_status);
+          abortada ? "tiempo_agotado" : "error", http_status, { parametros: parametrosDecision });
         if (!abortada && clase !== "transitorio") break;
       } finally {
         clearTimeout(temporizador);
@@ -321,20 +357,66 @@ export class Orquestador {
     );
   }
 
+  private solicitudIdentificacion(sesion: Sesion, imagen: ImagenSesion, signal: AbortSignal, ajuste?: AjusteSolicitud): SolicitudIdentificacion {
+    return {
+      imagen,
+      idioma: sesion.idioma,
+      signal,
+      ronda: imagen.ronda,
+      ...(sesion.escenario ? { escenario: sesion.escenario } : {}),
+      ...(ajuste ? { ajuste } : {}),
+    };
+  }
+
   private async consultarConReintentos(sesion: Sesion, p: ModelProvider, imagen: ImagenSesion, primera: Reserva): Promise<ResultadoConsulta> {
     const cfg = this.d.config;
     let reserva = primera;
+    // Ajuste vigente (solo lo introduce un reintento por truncamiento) y control de "un único reintento por truncamiento".
+    let ajuste: AjusteSolicitud | undefined;
+    let truncamientoReintentado = false;
     for (let intento = 0; ; intento++) {
-      const r = await this.consultarUna(sesion, p, imagen, reserva, intento);
+      const r = await this.consultarUna(sesion, p, imagen, reserva, intento, ajuste);
       if (r.tipo === "ok") return r;
-      if (!r.reintentable || intento >= cfg.reintentos.max_por_modelo || sesion.reintentos_usados >= cfg.reintentos.max_por_identificacion) {
+      const agotado = intento >= cfg.reintentos.max_por_modelo || sesion.reintentos_usados >= cfg.reintentos.max_por_identificacion;
+      let motivoReintento: string = r.motivo;
+      if (r.truncamiento) {
+        // Truncamiento (MAX_TOKENS): solo se reintenta con un ajuste y parámetros distintos, y una sola vez.
+        const propuesto = r.truncamiento.ajuste;
+        let descarte: string | null = null;
+        if (truncamientoReintentado) descarte = "ya_reintentado_por_truncamiento";
+        else if (!propuesto) descarte = "sin_ajuste_posible";
+        else if (agotado) descarte = "limite_de_reintentos";
+        else {
+          const desc = p.describir?.(this.solicitudIdentificacion(sesion, imagen, new AbortController().signal, propuesto));
+          const nueva = parametrosDeConsulta(p.modelo, desc, desc?.prompt ?? this.prompt(sesion)).huella_parametros;
+          if (nueva === r.truncamiento.huella) descarte = "huella_identica";
+        }
+        if (descarte || !propuesto) {
+          this.registro.warn("reintento_descartado", { modelo: p.modelo, intento, motivo: "respuesta_truncada", causa: descarte }, sesion.id);
+          return { tipo: "fallo", motivo: r.motivo };
+        }
+        truncamientoReintentado = true;
+        ajuste = propuesto;
+        motivoReintento = "respuesta_truncada";
+      } else if (!r.reintentable || agotado) {
         return { tipo: "fallo", motivo: r.motivo };
       }
       sesion.reintentos_usados++;
       const espera = cfg.reintentos.espera_base_ms * 2 ** intento;
-      this.registro.warn("reintento", { modelo: p.modelo, intento: intento + 1, motivo: r.motivo, espera_ms: espera, reintentos_usados: sesion.reintentos_usados }, sesion.id);
+      this.registro.warn(
+        "reintento",
+        {
+          modelo: p.modelo,
+          intento: intento + 1,
+          motivo: motivoReintento,
+          espera_ms: espera,
+          reintentos_usados: sesion.reintentos_usados,
+          ...(motivoReintento === "respuesta_truncada" ? { ajuste: ajuste ?? null } : {}),
+        },
+        sesion.id,
+      );
       await this.esperar(espera);
-      const estimado = estimarIdentificacion(cfg, p.modelo, this.ahora());
+      const estimado = estimarIdentificacion(cfg, p.modelo, this.ahora(), ajuste?.salida_max);
       const nueva = this.d.presupuesto.reservar(sesion.cuenta, [{ modelo: p.modelo, usd: estimado }]);
       if (!nueva.ok) {
         this.registro.warn("presupuesto_rechazado", { tipo: "reintento", modelo: p.modelo, motivo: nueva.motivo, estimado_usd: estimado }, sesion.id);
@@ -351,19 +433,15 @@ export class Orquestador {
     imagen: ImagenSesion,
     reserva: Reserva,
     intento: number,
+    ajuste?: AjusteSolicitud,
   ): Promise<ResultadoIntento> {
     const cfg = this.d.config;
     const inicio = this.ahora();
     const controlador = new AbortController();
     const temporizador = setTimeout(() => controlador.abort(), cfg.tiempos.consulta_ms);
-    const solicitud = {
-      imagen,
-      idioma: sesion.idioma,
-      signal: controlador.signal,
-      ronda: imagen.ronda,
-      ...(sesion.escenario ? { escenario: sesion.escenario } : {}),
-    };
+    const solicitud = this.solicitudIdentificacion(sesion, imagen, controlador.signal, ajuste);
     const desc = p.describir?.(solicitud);
+    const parametros = parametrosDeConsulta(p.modelo, desc, desc?.prompt ?? this.prompt(sesion));
     this.registro.info(
       "inferencia_inicio",
       {
@@ -384,6 +462,11 @@ export class Orquestador {
       const costo = this.costoConUso(p.modelo, resp.uso);
       const finishReason = typeof resp.metadatos?.finishReason === "string" ? resp.metadatos.finishReason : null;
       const v = validarRespuesta(resp.contenido, cfg.contrato);
+      const truncada = finishReason === "MAX_TOKENS";
+      if (truncada && v.ok) {
+        // Truncada pero válida: se acepta, y el hecho queda registrado.
+        this.registro.warn("respuesta_truncada", { modelo: p.modelo, intento, valida: true, finish_reason: finishReason }, sesion.id);
+      }
       if (!v.ok) {
         this.registro.warn(
           "contrato_invalido",
@@ -402,11 +485,25 @@ export class Orquestador {
         this.liquidarYRegistrar(
           sesion, reserva, "identificacion", [imagen.id], inicio, resp.uso, intento,
           { tipo: "respuesta_invalida", costo_con_usage_usd: costo }, "esquema_invalido", null,
-          { finish_reason: finishReason, motivo_invalido: v.motivo, detalle_invalido: v.detalle ?? v.errores?.[0]?.causa ?? null },
+          {
+            finish_reason: finishReason,
+            motivo_invalido: v.motivo,
+            detalle_invalido: v.detalle ?? v.errores?.[0]?.causa ?? null,
+            parametros,
+            ...(truncada ? { motivo: "respuesta_truncada" as const } : {}),
+          },
         );
+        if (truncada) {
+          const ajusteTruncamiento = calcularAjusteTruncamiento(
+            parametros.razonamiento_config ?? razonamientoDe(cfg, p.modelo).modo,
+            parametros.salida_max ?? cfg.tokens.salida_max,
+            razonamientoDe(cfg, p.modelo),
+          );
+          return { tipo: "fallo", reintentable: false, motivo: "error", truncamiento: { ajuste: ajusteTruncamiento, huella: parametros.huella_parametros } };
+        }
         return { tipo: "fallo", reintentable: true, motivo: "error" };
       }
-      this.liquidarYRegistrar(sesion, reserva, "identificacion", [imagen.id], inicio, resp.uso, intento, { tipo: "exito", costo_con_usage_usd: costo }, "ok", null, { finish_reason: finishReason });
+      this.liquidarYRegistrar(sesion, reserva, "identificacion", [imagen.id], inicio, resp.uso, intento, { tipo: "exito", costo_con_usage_usd: costo }, "ok", null, { finish_reason: finishReason, parametros });
       this.registro.info(
         "observacion_modelo",
         {
@@ -442,7 +539,7 @@ export class Orquestador {
         : clase === "rechazo_previo" && !uso
           ? { tipo: "rechazo_previo_confirmado" }
           : { tipo: "error_procesamiento" };
-      this.liquidarYRegistrar(sesion, reserva, "identificacion", [imagen.id], inicio, uso, intento, desenlace, abortada ? "tiempo_agotado" : "error", http_status);
+      this.liquidarYRegistrar(sesion, reserva, "identificacion", [imagen.id], inicio, uso, intento, desenlace, abortada ? "tiempo_agotado" : "error", http_status, { parametros });
       return { tipo: "fallo", reintentable: abortada || clase === "transitorio", motivo: abortada ? "tiempo_agotado" : "error" };
     } finally {
       clearTimeout(temporizador);
@@ -465,7 +562,13 @@ export class Orquestador {
     desenlace: Desenlace,
     resultado: RegistroConsulta["resultado"],
     http_status: number | null = null,
-    extra: { finish_reason?: string | null; motivo_invalido?: string | null; detalle_invalido?: string | null } = {},
+    extra: {
+      finish_reason?: string | null;
+      motivo_invalido?: string | null;
+      detalle_invalido?: string | null;
+      parametros?: ParametrosConsulta;
+      motivo?: "respuesta_truncada";
+    } = {},
   ) {
     const cargado = this.d.presupuesto.liquidar(sesion.cuenta, reserva, desenlace);
     // Solicitud intentada pero no facturable: rechazada antes de procesarse (liberada del control de llamadas).
@@ -484,11 +587,13 @@ export class Orquestador {
       tokens_razonamiento: uso?.tokens_razonamiento ?? null,
       finish_reason: extra.finish_reason ?? null,
       facturada,
+      ...(extra.parametros ?? {}),
       tokens_por_modalidad: uso?.por_modalidad ?? null,
       costo_estimado_usd: reserva.estimado_usd,
       costo_calculado_con_usage_usd: conUsage,
       costo_informado_usd: uso?.costo_informado_usd ?? null,
       resultado: desenlace.tipo === "rechazo_previo_confirmado" ? "error" : resultado,
+      ...(extra.motivo ? { motivo: extra.motivo } : {}),
     };
     sesion.consultas.push(registro);
     this.registro.log(
@@ -502,6 +607,10 @@ export class Orquestador {
         desenlace: desenlace.tipo,
         facturada,
         finish_reason: extra.finish_reason ?? null,
+        razonamiento_config: registro.razonamiento_config ?? null,
+        salida_max: registro.salida_max ?? null,
+        huella_parametros: registro.huella_parametros ?? null,
+        ...(extra.motivo ? { motivo: extra.motivo } : {}),
         motivo_invalido: extra.motivo_invalido ?? null,
         detalle_invalido: extra.detalle_invalido ?? null,
         http_status,

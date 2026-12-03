@@ -10,7 +10,7 @@ import { configPrueba } from "./helpers";
  * Repetición determinista de respuestas REALES ya registradas (sin ninguna inferencia nueva).
  * Fixture: test/fixtures/respuestas-reales.json, extraída de logs/btc-actual.jsonl.
  * Placas (por hash de imagen): a0f3a388 = Raspberry Pi 5, 76e302cf = Arduino Uno R3,
- * f678d53d = Arduino Nano ESP32, 5425afee = Coral Dev Board Micro.
+ * f678d53d = Arduino Nano ESP32, 5425afee = Coral Dev Board Micro, 36113db5 = Pimoroni Motor 2040.
  */
 
 interface Entrada {
@@ -145,6 +145,28 @@ describe("respuestas reales registradas: comparación", () => {
       expect(r.posible_cambio_de_placa).toBe(false);
       expect(r.contradicciones.filter((c) => c.tipo === "entre_imagenes")).toHaveLength(0);
     }
+  });
+
+  it("Pimoroni Motor 2040 (sesión f6345241): Flash-Lite truncado en ambos intentos y Flash válido; identidad solo de Flash, provisional", () => {
+    const lite = fixture.filter((e) => e.sesion === "f6345241" && e.modelo === LITE);
+    expect(lite).toHaveLength(2);
+    for (const e of lite) {
+      expect(e.finish_reason).toBe("MAX_TOKENS");
+      const v = validarRespuesta(e.contenido as string, cfg.contrato);
+      expect(v).toMatchObject({ ok: false, motivo: "json_invalido" });
+      expect((v as { detalle?: string }).detalle).toBeTruthy();
+    }
+    const flash = fixture.filter((e) => e.sesion === "f6345241" && e.modelo === FLASH);
+    expect(flash).toHaveLength(1);
+    expect(flash[0]!.finish_reason).toBe("STOP");
+    expect(validarRespuesta(flash[0]!.contenido as string, cfg.contrato).ok).toBe(true);
+
+    const { observaciones, fallos, r } = comp("f6345241");
+    expect(fallos).toEqual([{ imagen_id: "img1_36113db5", modelo: LITE }]);
+    expect(observaciones.map((o) => o.modelo)).toEqual([FLASH]);
+    expect(r.estado).toBe("provisional");
+    expect(r.conflicto_identidad).toBe(false);
+    expect(r.contradicciones.filter((c) => c.nivel === "identidad")).toHaveLength(0);
   });
 
   it("las evidencias coincidentes se agrupan conservando modelo y foto de procedencia", () => {

@@ -13,6 +13,8 @@ export interface Arranque {
   modo: Modo;
   orquestador: Orquestador;
   escenarios: string[];
+  /** Libera recursos (bloqueo del diario real). */
+  cerrar: () => void;
 }
 
 /** Verificación previa a cualquier llamada real (Requisitos 7.5, 7.9, 8.4). */
@@ -33,11 +35,17 @@ export function arrancar(cfg: Config, modo: Modo, env: NodeJS.ProcessEnv = proce
       modo,
       orquestador: new Orquestador({ config: cfg, proveedores, decision, presupuesto: new BudgetGuard(null), ...(registro ? { registro } : {}) }),
       escenarios: NOMBRES_ESCENARIOS,
+      cerrar: () => {},
     };
   }
   const ledger = new LedgerReal(resolve(cfg.real.ledger_path), cfg.real);
   const apiKey = env.GEMINI_API_KEY;
-  exigirAutorizacionReal(cfg, ledger, apiKey);
+  try {
+    exigirAutorizacionReal(cfg, ledger, apiKey);
+  } catch (e) {
+    ledger.cerrar();
+    throw e;
+  }
   const cliente = crearClienteGemini(apiKey!);
   return {
     modo,
@@ -49,6 +57,7 @@ export function arrancar(cfg: Config, modo: Modo, env: NodeJS.ProcessEnv = proce
       ...(registro ? { registro } : {}),
     }),
     escenarios: [],
+    cerrar: () => ledger.cerrar(),
   };
 }
 

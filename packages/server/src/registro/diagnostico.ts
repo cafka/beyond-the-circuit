@@ -10,6 +10,16 @@ const s = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : S
 const usd = (v: unknown) => (typeof v === "number" ? v.toFixed(6) : "—");
 const celda = (v: unknown) => s(v).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 
+/** Texto breve de la configuración de razonamiento enviada. */
+function textoRazonamiento(v: unknown): string | null {
+  if (!v || typeof v !== "object") return null;
+  const c = v as { tipo?: unknown; tokens?: unknown; nivel?: unknown };
+  if (c.tipo === "presupuesto") return `presupuesto ${s(c.tokens)}`;
+  if (c.tipo === "nivel") return `nivel ${s(c.nivel)}`;
+  if (c.tipo === "omitir") return "omitir";
+  return null;
+}
+
 /** Causas posibles por código HTTP o por resultado; orientativas, no confirmadas. */
 export function causasPosibles(http: number | null, resultado: string | null, mensaje: string): string[] {
   const m = mensaje.toLowerCase();
@@ -62,11 +72,11 @@ export function generarDiagnostico(sesionId: string, eventos: readonly Evento[],
   if (fines.length) {
     l.push(`## Consultas`);
     l.push("");
-    l.push(`| Modelo | Tipo | Intento | Resultado | finishReason | Facturada | HTTP | Duración (ms) | Tokens entrada | Tokens salida | Tokens razonamiento | Costo estimado | Costo calculado | Costo informado |`);
-    l.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
+    l.push(`| Modelo | Tipo | Intento | Resultado | finishReason | Facturada | HTTP | Duración (ms) | Tokens entrada | Tokens salida | Tokens razonamiento | Costo estimado | Costo calculado | Costo informado | Razonamiento | salida_max | Huella |`);
+    l.push(`|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|`);
     for (const e of fines) {
       const d = e.datos;
-      l.push(`| ${celda(d.modelo)} | ${celda(d.tipo)} | ${celda(d.intento)} | ${celda(d.resultado)} | ${celda(d.finish_reason)} | ${d.facturada === false ? "no" : d.facturada === true ? "sí" : "—"} | ${celda(d.http_status)} | ${celda(d.duracion_ms)} | ${celda(d.tokens_entrada)} | ${celda(d.tokens_salida)} | ${celda(d.tokens_razonamiento)} | ${usd(d.costo_estimado_usd)} | ${usd(d.costo_calculado_usd)} | ${usd(d.costo_informado_usd)} |`);
+      l.push(`| ${celda(d.modelo)} | ${celda(d.tipo)} | ${celda(d.intento)} | ${celda(d.resultado)} | ${celda(d.finish_reason)} | ${d.facturada === false ? "no" : d.facturada === true ? "sí" : "—"} | ${celda(d.http_status)} | ${celda(d.duracion_ms)} | ${celda(d.tokens_entrada)} | ${celda(d.tokens_salida)} | ${celda(d.tokens_razonamiento)} | ${usd(d.costo_estimado_usd)} | ${usd(d.costo_calculado_usd)} | ${usd(d.costo_informado_usd)} | ${celda(textoRazonamiento(d.razonamiento_config))} | ${celda(d.salida_max)} | ${celda(d.huella_parametros)} |`);
     }
     l.push("");
   }

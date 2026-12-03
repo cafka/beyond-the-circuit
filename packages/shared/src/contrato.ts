@@ -216,6 +216,14 @@ export const EvidenciaSolicitadaSchema = z.strictObject({
 });
 export type EvidenciaSolicitada = z.infer<typeof EvidenciaSolicitadaSchema>;
 
+/** Configuración de razonamiento enviada al modelo (lo enviado, no lo observado). */
+export const RazonamientoConfigSchema = z.discriminatedUnion("tipo", [
+  z.strictObject({ tipo: z.literal("presupuesto"), tokens: z.number() }),
+  z.strictObject({ tipo: z.literal("nivel"), nivel: z.string() }),
+  z.strictObject({ tipo: z.literal("omitir") }),
+]);
+export type RazonamientoConfig = z.infer<typeof RazonamientoConfigSchema>;
+
 export const RegistroConsultaSchema = z.strictObject({
   modelo: z.string(),
   tipo: z.enum(["identificacion", "decision"]),
@@ -232,11 +240,19 @@ export const RegistroConsultaSchema = z.strictObject({
   finish_reason: z.string().nullable().optional(),
   /** true si la solicitud pudo facturarse; false si se rechazó antes de procesarse (solicitud solo intentada). */
   facturada: z.boolean().optional(),
+  /** Razonamiento enviado en la solicitud; null si no aplica. Opcional: los registros anteriores no lo traen. */
+  razonamiento_config: RazonamientoConfigSchema.nullable().optional(),
+  /** maxOutputTokens enviado; null si no aplica. */
+  salida_max: z.number().nullable().optional(),
+  /** Hash corto (sha256) de modelo, razonamiento, salida_max y prompt. */
+  huella_parametros: z.string().nullable().optional(),
   tokens_por_modalidad: z.array(z.strictObject({ modalidad: z.string(), tokens: z.number() })).nullable(),
   costo_estimado_usd: z.number(),
   costo_calculado_con_usage_usd: z.number().nullable(),
   costo_informado_usd: z.number().nullable(),
   resultado: z.enum(["ok", "esquema_invalido", "error", "tiempo_agotado", "cancelada", "omitida_por_presupuesto"]),
+  /** Subtipo del resultado (p. ej. esquema_invalido por truncamiento). Opcional: los registros anteriores no lo traen. */
+  motivo: z.enum(["respuesta_truncada"]).optional(),
 });
 export type RegistroConsulta = z.infer<typeof RegistroConsultaSchema>;
 

@@ -2,6 +2,7 @@ import { SCHEMA_VERSION, type ObservacionModelo } from "@btc/shared";
 import {
   ErrorProveedor,
   type DecisionPort,
+  type DescripcionSolicitud,
   type ModelProvider,
   type RespuestaDecisionNativa,
   type RespuestaProveedor,
@@ -33,6 +34,8 @@ export function obs(p: Partial<ObservacionModelo> = {}): ObservacionModelo {
 
 export const USO_SIMULADO: UsoTokens = { tokens_entrada: 1800, tokens_salida: 300, por_modalidad: null, costo_informado_usd: null };
 
+export const SALIDA_MAX_SIMULADA = 2048;
+
 export type Fixture =
   | { tipo: "ok"; observacion: ObservacionModelo; uso?: UsoTokens | null }
   | { tipo: "crudo"; contenido: unknown; uso?: UsoTokens | null; metadatos?: Record<string, unknown> }
@@ -49,7 +52,21 @@ export class MockProvider implements ModelProvider {
   readonly llamadas: SolicitudIdentificacion[] = [];
   private intentos = new Map<string, number>();
 
-  constructor(readonly modelo: string, private readonly resolver: ResolverFixture) {}
+  constructor(
+    readonly modelo: string,
+    private readonly resolver: ResolverFixture,
+    private readonly salidaMaxBase: number = SALIDA_MAX_SIMULADA,
+  ) {}
+
+  /** Descripción determinista y sin red: parámetros fijos (más el ajuste de la llamada), para que la huella sea reproducible. */
+  describir(s: SolicitudIdentificacion): DescripcionSolicitud {
+    return {
+      api_version: "simulado",
+      parametros: {},
+      razonamiento_config: s.ajuste?.razonamiento ?? null,
+      salida_max: s.ajuste?.salida_max ?? this.salidaMaxBase,
+    };
+  }
 
   async identificar(s: SolicitudIdentificacion): Promise<RespuestaProveedor> {
     this.llamadas.push(s);

@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import type { RealCallsPolicy } from "../config";
@@ -34,7 +34,7 @@ export type EstadoLedger =
       gastado_usd: number;
       /** Solicitudes intentadas: toda reserva escrita en el diario, incluidas las rechazadas antes de procesarse. */
       intentadas: number;
-      /** Solicitudes facturables: las intentadas menos las liberadas (rechazo confirmado previo al procesamiento). Es el número que limita `max_calls`. */
+      /** Solicitudes potencialmente facturables: las intentadas menos las liberadas (incluye timeouts y reservas abiertas). Solo se informa; NO limita `max_calls`, que se limita con `intentadas`. */
       facturadas: number;
       reservas_abiertas: number;
     }
@@ -64,8 +64,32 @@ export function inicializarLedger(ruta: string, politica: Pick<RealCallsPolicy, 
   writeFileSync(ruta, JSON.stringify(linea) + "\n", { flag: "wx" });
 }
 
+/** Rutas de bloqueo retenidas por instancias vivas de este proceso. */
+const bloqueosPropios = new Set<string>();
+
+export interface OpcionesLedger {
+  /** Quién usa el diario; se escribe en el bloqueo. Por defecto "servidor". */
+  proposito?: "servidor" | "experimento";
+  /** Libera el bloqueo en `process.on("exit")`. Por defecto true. */
+  liberarAlSalir?: boolean;
+}
+
+function procesoVivo(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 export class LedgerReal {
   private estado: EstadoLedger;
+  readonly rutaBloqueo: string;
+  /** true si al construir se encontró un bloqueo abandonado y se recuperó. */
+  bloqueoRecuperado = false;
+  private bloqueoTomado = false;
+  private readonly alSalir = () => this.cerrar();
   private ultimoHash = GENESIS;
   private abiertas = new Map<string, number>();
   private gastado = 0;
@@ -78,8 +102,69 @@ export class LedgerReal {
     private readonly ruta: string,
     private readonly politica: RealCallsPolicy,
     private readonly reloj: () => Date = () => new Date(),
+    private readonly opciones: OpcionesLedger = {},
   ) {
-    this.estado = this.recuperar();
+    this.rutaBloqueo = `${ruta}.lock`;
+    this.estado = this.iniciar();
+  }
+
+  private iniciar(): EstadoLedger {
+    if (!this.politica.enabled) return this.bloquear("politica_real_deshabilitada");
+    if (!existsSync(this.ruta)) return this.bloquear("diario_inexistente");
+    if (!this.tomarBloqueo()) return this.bloquear("diario_en_uso");
+    const e = this.recuperar();
+    if (!e.fiable) this.cerrar();
+    return e;
+  }
+
+  private escribirBloqueo(): boolean {
+    try {
+      writeFileSync(
+        this.rutaBloqueo,
+        JSON.stringify({ pid: process.pid, proposito: this.opciones.proposito ?? "servidor", fecha: this.reloj().toISOString() }),
+        { flag: "wx" },
+      );
+    } catch {
+      return false;
+    }
+    this.bloqueoTomado = true;
+    bloqueosPropios.add(this.rutaBloqueo);
+    if (this.opciones.liberarAlSalir !== false) process.on("exit", this.alSalir);
+    return true;
+  }
+
+  private tomarBloqueo(): boolean {
+    if (this.escribirBloqueo()) return true;
+    if (bloqueosPropios.has(this.rutaBloqueo)) return false;
+    let pid: unknown;
+    try {
+      pid = (JSON.parse(readFileSync(this.rutaBloqueo, "utf8")) as { pid?: unknown }).pid;
+    } catch {
+      pid = undefined; // ilegible o corrupto: se trata como abandonado
+    }
+    if (typeof pid === "number" && Number.isInteger(pid) && pid > 0 && pid !== process.pid && procesoVivo(pid)) return false;
+    try {
+      unlinkSync(this.rutaBloqueo);
+    } catch {
+      return false;
+    }
+    if (!this.escribirBloqueo()) return false;
+    this.bloqueoRecuperado = true;
+    return true;
+  }
+
+  /** Libera el bloqueo (si es de esta instancia) y deja el diario sin uso. Idempotente. */
+  cerrar(): void {
+    process.off("exit", this.alSalir);
+    if (!this.bloqueoTomado) return;
+    this.bloqueoTomado = false;
+    bloqueosPropios.delete(this.rutaBloqueo);
+    try {
+      unlinkSync(this.rutaBloqueo);
+    } catch {
+      /* ya no existe */
+    }
+    if (this.estado.fiable) this.estado = { fiable: false, motivo: "diario_cerrado" };
   }
 
   get estadoActual(): EstadoLedger {
@@ -92,8 +177,6 @@ export class LedgerReal {
   }
 
   private recuperar(): EstadoLedger {
-    if (!this.politica.enabled) return this.bloquear("politica_real_deshabilitada");
-    if (!existsSync(this.ruta)) return this.bloquear("diario_inexistente");
     let contenido: string;
     try {
       contenido = readFileSync(this.ruta, "utf8");
@@ -179,7 +262,9 @@ export class LedgerReal {
     if (!this.estado.fiable) return null;
     return {
       usd: this.politica.max_budget_usd - this.gastado,
-      llamadas: this.politica.max_calls - this.llamadas,
+      // El tope de llamadas se descuenta por solicitudes intentadas (todas las reservas escritas,
+      // también las liberadas), no por las facturadas.
+      llamadas: this.politica.max_calls - this.intentadas,
     };
   }
 

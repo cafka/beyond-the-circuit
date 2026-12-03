@@ -30,6 +30,18 @@
     "decision_texto_max": 1000,
     "decision_max_por_imagen": 3000
   },
+  "razonamiento": {
+    "gemini-3.5-flash-lite": {
+      "niveles_admitidos": ["MINIMAL", "LOW", "MEDIUM", "HIGH"],
+      "modo": { "tipo": "presupuesto", "tokens": 1024 },
+      "salida_max_techo": 4096
+    },
+    "gemini-3.8-flash": {
+      "niveles_admitidos": ["LOW", "MEDIUM", "HIGH"],
+      "modo": { "tipo": "nivel", "nivel": "MEDIUM" },
+      "salida_max_techo": 4096
+    }
+  },
   "tiempos": { "consulta_ms": 60000 },
   "reintentos": { "max_por_modelo": 1, "max_por_identificacion": 4, "espera_base_ms": 1000 },
   "rondas_maximas": 3,

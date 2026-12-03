@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { ThinkingLevel } from "@google/genai";
 import { describe, expect, it } from "vitest";
 import {
   CONFIG_POR_DEFECTO,
+  NIVELES_RAZONAMIENTO,
   costoUsd,
   estimarDecision,
   estimarIdentificacion,
+  razonamientoDe,
   tarifaVigente,
   validarConfig,
 } from "../src/config";
@@ -85,5 +88,59 @@ describe("unidades de tarifa por millón de tokens", () => {
     const f = new Date("2026-12-02T00:00:00Z");
     const t = tarifaVigente(CONFIG_POR_DEFECTO, "gemini-3.8-flash", f);
     expect(estimarIdentificacion(CONFIG_POR_DEFECTO, "gemini-3.8-flash", f)).toBeGreaterThan(costoUsd(t, 1800, 300));
+  });
+});
+
+describe("razonamiento por modelo (tarea 3.1)", () => {
+  it("la configuración por defecto declara los dos modelos primarios y es válida", () => {
+    const c = validarConfig(CONFIG_POR_DEFECTO);
+    expect(c.razonamiento["gemini-3.5-flash-lite"]?.niveles_admitidos).toEqual(["MINIMAL", "LOW", "MEDIUM", "HIGH"]);
+    expect(c.razonamiento["gemini-3.8-flash"]?.niveles_admitidos).toEqual(["LOW", "MEDIUM", "HIGH"]);
+    expect(razonamientoDe(c, "gemini-3.8-flash")).toMatchObject({ modo: { tipo: "nivel", nivel: "MEDIUM" }, salida_max_techo: 4096 });
+  });
+
+  it("rechaza un nivel que no está en niveles_admitidos", () => {
+    const c = structuredClone(CONFIG_POR_DEFECTO);
+    c.razonamiento["gemini-3.8-flash"] = { niveles_admitidos: ["LOW"], modo: { tipo: "nivel", nivel: "HIGH" }, salida_max_techo: 4096 };
+    expect(() => validarConfig(c)).toThrow(/niveles_admitidos/);
+    c.razonamiento["gemini-3.8-flash"].modo = { tipo: "nivel", nivel: "LOW" };
+    expect(validarConfig(c).razonamiento["gemini-3.8-flash"]?.modo).toEqual({ tipo: "nivel", nivel: "LOW" });
+  });
+
+  it("rechaza al iniciar un nivel ausente del enum del SDK y todo nivel configurable existe en el SDK", () => {
+    const c = structuredClone(CONFIG_POR_DEFECTO) as any;
+    c.razonamiento["gemini-3.8-flash"] = { niveles_admitidos: ["ULTRA"], modo: { tipo: "nivel", nivel: "ULTRA" }, salida_max_techo: 4096 };
+    expect(() => validarConfig(c)).toThrow(/Configuración inválida/);
+    for (const n of NIVELES_RAZONAMIENTO) expect(Object.keys(ThinkingLevel)).toContain(n);
+  });
+
+  it("rechaza salida_max_techo menor que tokens.salida_max y presupuestos inválidos", () => {
+    const c = structuredClone(CONFIG_POR_DEFECTO);
+    c.razonamiento["gemini-3.8-flash"]!.salida_max_techo = c.tokens.salida_max - 1;
+    expect(() => validarConfig(c)).toThrow(/salida_max_techo/);
+    const d = structuredClone(CONFIG_POR_DEFECTO);
+    d.razonamiento["gemini-3.8-flash"]!.modo = { tipo: "presupuesto", tokens: -1 };
+    expect(() => validarConfig(d)).toThrow(/Configuración inválida/);
+    d.razonamiento["gemini-3.8-flash"]!.modo = { tipo: "presupuesto", tokens: 1.5 };
+    expect(() => validarConfig(d)).toThrow(/Configuración inválida/);
+  });
+
+  it("sin la sección sigue siendo válida y razonamientoDe devuelve el comportamiento actual", () => {
+    const { razonamiento: _omitida, ...sinSeccion } = structuredClone(CONFIG_POR_DEFECTO);
+    const c = validarConfig(sinSeccion);
+    expect(c.razonamiento).toEqual({});
+    expect(razonamientoDe(c, "cualquier-modelo")).toEqual({
+      niveles_admitidos: [],
+      modo: { tipo: "presupuesto", tokens: c.tokens.razonamiento_max },
+      salida_max_techo: 4096,
+    });
+    const grande = { ...c, tokens: { ...c.tokens, salida_max: 8000 } };
+    expect(razonamientoDe(grande, "x").salida_max_techo).toBe(8000);
+  });
+
+  it("la plantilla versionada incluye la sección y coincide con la configuración por defecto", () => {
+    const ruta = fileURLToPath(new URL("../../../pruebas-reales/config-real.ejemplo.json", import.meta.url));
+    const c = validarConfig(JSON.parse(readFileSync(ruta, "utf8")));
+    expect(c.razonamiento).toEqual(CONFIG_POR_DEFECTO.razonamiento);
   });
 });

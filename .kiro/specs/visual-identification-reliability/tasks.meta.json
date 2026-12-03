@@ -1,0 +1,464 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Verificar en la documentación oficial y en los tipos de `@google/genai` instalado el parámetro de razonamiento de `models.generateContent` (V1), su compatibilidad con `thinkingBudget` por modelo (V2) y cómo se informa el razonamiento en `usageMetadata` (V3), para `gemini-3.5-flash-lite` y `gemini-3.8-flash`": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421010
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264435972
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264589707
+      }
+    ],
+    "1.2 Actualizar `design.md` §2 y §3 según lo verificado, eliminando los modos que no existan": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421121
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264617285
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264694016
+      }
+    ],
+    "2.1 Agregar a `RegistroConsulta` y al evento `inferencia_fin` los campos opcionales `razonamiento_config`, `salida_max` y `huella_parametros`, y mostrarlos en el diagnóstico legible": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421201
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264701355
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264855467
+      }
+    ],
+    "2.2 Ampliar `test/fixtures/respuestas-reales.json` con las respuestas de la sesión `f6345241`, reutilizando el script de fixtures existente": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421317
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264862950
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265016498
+      }
+    ],
+    "3.1 Sección `razonamiento` de la configuración, con `niveles_admitidos`, `modo` y `salida_max_techo` (4096), validada al iniciar, y actualización de la plantilla `pruebas-reales\\config-real.ejemplo.json`": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421427
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265024891
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265163712
+      }
+    ],
+    "3.2 `GeminiProvider` traduce el modo al campo `thinkingConfig` verificado en la tarea 1, sin condiciones por nombre de modelo": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421499
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265166135
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265302420
+      }
+    ],
+    "3.3 Pruebas: se rechaza un nivel no admitido; el parámetro enviado coincide con el modo configurado (SDK sustituido por un doble)": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421572
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265309955
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265386830
+      }
+    ],
+    "4.1 Clasificar `respuesta_truncada` y calcular el ajuste del reintento con la configuración de la tarea 3 (menor nivel admitido, o mayor `salida_max` hasta el techo)": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421640
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265397741
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265628757
+      }
+    ],
+    "4.2 Comparar `huella_parametros` y descartar un reintento por truncamiento con parámetros idénticos, conservando los reintentos acotados ante errores transitorios": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421707
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265636699
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265819852
+      }
+    ],
+    "4.3 Reservar el costo del reintento con los parámetros ajustados": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264421772
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265827805
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265901815
+      }
+    ],
+    "4.4 Pruebas con `MockProvider` y las respuestas truncadas reales: sin ajuste posible no hay reintento; con ajuste hay uno solo y con parámetros distintos; el presupuesto agotado lo impide; un error transitorio se sigue reintentando": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264422456
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265909272
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265932661
+      }
+    ],
+    "5.1 `disponible().llamadas` se calcula con las intentadas; las facturadas o potencialmente facturables se siguen informando por separado; el diario existente no se reinicializa": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264422669
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265940122
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266002975
+      }
+    ],
+    "5.2 Bloqueo exclusivo `<ledger>.lock` con pid y propósito; recuperación de un bloqueo abandonado; liberación al cerrar": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264422826
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266010003
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266146779
+      }
+    ],
+    "5.3 Pruebas con diario temporal: el límite se aplica a intentadas; dos instancias no reservan a la vez; un bloqueo de pid inexistente se recupera; un diario real existente se lee igual que antes": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423034
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266154862
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266232154
+      }
+    ],
+    "6.1 Comando `experimento` en `packages/server` que lee una definición, exige el bloqueo del diario (servidor real detenido), aplica el tope autorizado (USD 3 y 120 intentos, limitado por el saldo global) y registra por intento en `logs/experimentos/`": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423143
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266240080
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266525606
+      }
+    ],
+    "6.2 Envía las fotos de `pruebas-reales/fotos/` sin nombre de archivo ni identidad esperada; lee `expected_boards.json` solo para evaluar": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423256
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266533825
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266663597
+      }
+    ],
+    "6.3 Resumen por variante: validez, `finishReason`, duración, tokens, costo con uso, identidad propuesta frente a la esperada y señal `identidad_no_respaldada`": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423364
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266671059
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266877871
+      }
+    ],
+    "6.4 Pruebas con `MockProvider` y diario temporal: respeta el tope, se niega con el diario no fiable o en uso, no modifica el diario real y la solicitud no contiene la identidad esperada": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423456
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266884987
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266946071
+      }
+    ],
+    "7.1 E1: control frente a nivel de razonamiento, un modelo a la vez, tres repeticiones": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423559
+      },
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266955620
+      },
+      {
+        "executionId": "1563eb88-0f91-4186-8411-bb9af878630e",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796267292674
+      },
+      {
+        "executionId": "ff79e596-bbbf-4a23-af24-35a4f5e6e2e5",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796271576167
+      },
+      {
+        "executionId": "ff79e596-bbbf-4a23-af24-35a4f5e6e2e5",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796271720030
+      }
+    ],
+    "7.2 E2: `salida_max` con el mejor modo de E1": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423677
+      }
+    ],
+    "7.3 Informe con los resultados y la configuración propuesta, sin presentarlos como garantía": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423779
+      }
+    ],
+    "8.1 E3: orden del esquema (evidencia antes de identidad)": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423874
+      }
+    ],
+    "8.2 E4: instrucción de `null` ante evidencia insuficiente": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264423968
+      }
+    ],
+    "8.3 Informe comparativo contra el control, incluidos los casos con respuesta registrada correcta": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424065
+      }
+    ],
+    "9.1 Hallazgo `identidad_no_respaldada` como función pura, con umbral configurable en `comparacion`, solo informativo: no cambia candidatos, estados ni arbitraje": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424174
+      }
+    ],
+    "9.2 E5: calcular la señal sobre las respuestas de los experimentos y comparar con `expected_boards.json`; informar falsos positivos y aciertos, sin afirmar que detecta «Yukon Host» si sus evidencias lo justifican": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424269
+      }
+    ],
+    "9.3 Pruebas deterministas con las respuestas registradas: la señal es reproducible y ningún estado ni identidad existente cambia": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424366
+      }
+    ],
+    "10.1 Aplicar la configuración y el prompt ganadores y, si se confirma, la estimación sin doble conteo": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424457
+      }
+    ],
+    "10.2 Actualizar la documentación afectada de forma puntual (`design.md` de la Spec base y README)": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424543
+      }
+    ],
+    "10.3 Ejecutar `scripts\\validar.ps1 -Forzar` y confirmar que se conservan las 217 pruebas más las nuevas": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424638
+      }
+    ],
+    "10.4 Revisar con la Skill `spec-review`, publicar con `scripts\\autorizar-publicacion.ps1` solo con autorización de la usuaria y desplegar con `scripts\\desplegar-local.ps1 -Modo diagnostico`": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264424732
+      }
+    ],
+    "1. Verificación documental y del SDK (sin llamadas)": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796264694196
+      }
+    ],
+    "2. Instrumentación sin cambio de comportamiento": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265016778
+      }
+    ],
+    "3. Configuración de razonamiento por modelo (antes de la política de truncamiento)": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265387017
+      }
+    ],
+    "4. Política ante `MAX_TOKENS`": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796265932860
+      }
+    ],
+    "5. Diario presupuestario: límite sobre intentadas y un único escritor": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266232340
+      }
+    ],
+    "6. Arnés de experimentos": [
+      {
+        "executionId": "ba95fe56-8699-4823-8bce-8a1711a8bef3",
+        "chatSessionId": "sess_e1b2e6f4-800d-46d1-93e4-bcb07358fe8f",
+        "timestamp": 1796266946305
+      }
+    ]
+  }
+}

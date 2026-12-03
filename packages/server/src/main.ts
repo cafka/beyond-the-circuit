@@ -33,6 +33,19 @@ const app = await crearApp({
   logger: true,
 });
 
+let cerrando = false;
+for (const senal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(senal, () => {
+    if (cerrando) return;
+    cerrando = true;
+    registro.info("servidor_cierre", { senal });
+    void app.close().finally(() => {
+      arranque.cerrar();
+      process.exit(0);
+    });
+  });
+}
+
 await app.listen({ port, host });
 registro.info("servidor_inicio", {
   modo,

@@ -13,7 +13,8 @@
     "start": "tsx src/main.ts",
     "test:integracion-real": "vitest --run --config vitest.integracion-real.config.ts",
     "ledger:init": "tsx src/presupuesto/inicializarLedger.ts",
-    "diagnostico:modelos": "tsx src/diagnostico/modelos.ts"
+    "diagnostico:modelos": "tsx src/diagnostico/modelos.ts",
+    "experimento": "tsx src/experimento/main.ts"
   },
   "dependencies": {
     "@btc/shared": "*",

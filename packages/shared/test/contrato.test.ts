@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ObservacionModeloSchema,
+  RegistroConsultaSchema,
   SCHEMA_VERSION,
   crearObservacionSchema,
   observacionJsonSchema,
@@ -154,5 +155,39 @@ describe("validación básica de imagen", () => {
     expect(validarImagenBasica(jpeg, { ancho: 480, alto: 640 }, lim)).toMatchObject({ ok: true, bajo_recomendado: false });
     // se informan las dimensiones medidas, sin reescalar
     expect(validarImagenBasica(jpeg, { ancho: 261, alto: 575 }, lim)).toMatchObject({ ancho: 261, alto: 575 });
+  });
+});
+
+describe("RegistroConsulta: campos de parámetros opcionales", () => {
+  const base = {
+    modelo: "m",
+    tipo: "identificacion" as const,
+    imagen_ids: ["i"],
+    ronda: 1,
+    reintento: 0,
+    inicio: "2026-12-03T00:00:00.000Z",
+    duracion_ms: 10,
+    tokens_entrada: 1,
+    tokens_salida: 1,
+    tokens_por_modalidad: null,
+    costo_estimado_usd: 0.01,
+    costo_calculado_con_usage_usd: null,
+    costo_informado_usd: null,
+    resultado: "ok" as const,
+  };
+
+  it("un registro anterior, sin los campos nuevos, sigue validando", () => {
+    expect(RegistroConsultaSchema.safeParse(base).success).toBe(true);
+  });
+
+  it("acepta razonamiento_config, salida_max y huella_parametros (también null)", () => {
+    for (const rc of [{ tipo: "presupuesto", tokens: 1024 }, { tipo: "nivel", nivel: "low" }, { tipo: "omitir" }, null]) {
+      expect(RegistroConsultaSchema.safeParse({ ...base, razonamiento_config: rc, salida_max: 2048, huella_parametros: "0123456789abcdef" }).success).toBe(true);
+    }
+    expect(RegistroConsultaSchema.safeParse({ ...base, razonamiento_config: null, salida_max: null, huella_parametros: null }).success).toBe(true);
+  });
+
+  it("rechaza una configuración de razonamiento de forma desconocida", () => {
+    expect(RegistroConsultaSchema.safeParse({ ...base, razonamiento_config: { tipo: "otro" } }).success).toBe(false);
   });
 });
