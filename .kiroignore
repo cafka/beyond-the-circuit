@@ -1,0 +1,20 @@
+# Credenciales y secretos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+credentials/
+
+# Dependencias
+node_modules/
+.venv/
+__pycache__/
+
+# Archivos generados
+dist/
+build/
+coverage/
+*.log

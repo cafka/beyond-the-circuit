@@ -1,0 +1,212 @@
+import { describe, expect, it } from "vitest";
+import fc from "fast-check";
+import type { ObservacionRegistrada } from "@btc/shared";
+import { comparar, type FalloProveedor } from "../src/comparador/comparador";
+import { compararValores } from "../src/comparador/normalizar";
+import { A, B, configPrueba, obs, placa, reg } from "./helpers";
+
+const cfg = configPrueba().comparacion;
+const cmp = (observaciones: ObservacionRegistrada[], fallos: FalloProveedor[] = []) =>
+  comparar({ observaciones, fallos, modelos: [A, B], config: cfg });
+
+describe("comparación de valores (§6.2)", () => {
+  it("diferencias superficiales son `igual`", () => {
+    expect(compararValores("Placa Demo X1", "placa-demo-x1")).toBe("igual");
+    expect(compararValores("Módulo Ñ", "modulo n")).toBe("igual");
+    expect(compararValores("RP 2040", "rp2040")).toBe("igual");
+  });
+
+  it("preserva números y sufijos: falsa equivalencia `X` frente a `X Pro` no es `igual`", () => {
+    expect(compararValores("Placa Demo X1", "Placa Demo X1 Pro")).toBe("posible_equivalencia");
+    expect(compararValores("Placa 4", "Placa 5")).toBe("distinto");
+    expect(compararValores("Placa Mini", "Placa Max")).toBe("distinto");
+    expect(compararValores("Placa B", "Placa B+")).not.toBe("igual");
+  });
+
+  it("mismo conjunto de términos en otro orden es posible equivalencia, no igualdad", () => {
+    expect(compararValores("Demo Board X1", "X1 Demo Board")).toBe("posible_equivalencia");
+  });
+});
+
+describe("comparador: estados y hallazgos (tarea 4)", () => {
+  it("coincidencia de modelos: candidata_consistente, aunque SKU y revisión sean null", () => {
+    const r = cmp([reg("i1", A, placa()), reg("i1", B, placa())]);
+    expect(r.estado).toBe("candidata_consistente");
+    expect(r.identidad?.modelo_comercial).toBe("Placa Demo X1");
+    expect(r.datos_pendientes).toEqual(expect.arrayContaining(["sku", "revision_hardware"]));
+    expect(r.contradicciones).toHaveLength(0);
+  });
+
+  it("dato desconocido en un modelo y conocido en otro no es contradicción", () => {
+    const r = cmp([reg("i1", A, placa({ sku: "DX1-001" })), reg("i1", B, placa())]);
+    expect(r.contradicciones).toHaveLength(0);
+    expect(r.hallazgos).toContainEqual(expect.objectContaining({ tipo: "complemento", atributo: "sku" }));
+    expect(r.identidad?.sku).toBe("DX1-001");
+    expect(r.estado).toBe("candidata_consistente");
+  });
+
+  it("diferencia superficial de redacción no es contradicción", () => {
+    const r = cmp([reg("i1", A, placa()), reg("i1", B, placa({ modelo_comercial: "PLACA-DEMO-X1", fabricante: "ejemplo labs" }))]);
+    expect(r.contradicciones).toHaveLength(0);
+    expect(r.estado).toBe("candidata_consistente");
+  });
+
+  it("falsa equivalencia de nombres: posible equivalencia, provisional, nunca candidata_consistente", () => {
+    const r = cmp([reg("i1", A, placa()), reg("i1", B, placa({ modelo_comercial: "Placa Demo X1 Pro" }))]);
+    expect(r.estado).toBe("provisional");
+    expect(r.hallazgos).toContainEqual(expect.objectContaining({ tipo: "equivalencia_no_demostrada", atributo: "modelo_comercial" }));
+    expect(r.contradicciones).toHaveLength(0);
+    expect(r.identidad?.modelo_comercial).toBeNull();
+    // ambos valores se conservan, sin perder el sufijo
+    const valores = r.hallazgos.find((h) => h.atributo === "modelo_comercial")!.valores.map((v) => v.valor);
+    expect(valores).toEqual(expect.arrayContaining(["Placa Demo X1", "Placa Demo X1 Pro"]));
+  });
+
+  it("contradicción entre variantes: conflicto de identidad y ambigua", () => {
+    const r = cmp([reg("i1", A, placa({ variante_fisica: "con pines" })), reg("i1", B, placa({ variante_fisica: "sin conectores" }))]);
+    expect(r.estado).toBe("ambigua");
+    expect(r.contradicciones).toContainEqual(expect.objectContaining({ atributo: "variante_fisica", tipo: "entre_modelos", nivel: "identidad" }));
+    expect(r.conflicto_identidad).toBe(true);
+    expect(r.candidatos).toHaveLength(2);
+  });
+
+  it("modelo comercial igual con SKU en conflicto: el conflicto queda registrado y el estado es provisional", () => {
+    const r = cmp([reg("i1", A, placa({ sku: "DX1-001" })), reg("i1", B, placa({ sku: "DX1-777" }))]);
+    expect(r.estado).toBe("provisional");
+    expect(r.contradicciones).toContainEqual(expect.objectContaining({ atributo: "sku", nivel: "refinamiento" }));
+    expect(r.identidad?.sku).toBeNull();
+  });
+
+  it("discrepancia irrelevante (accesorios) es solo advertencia", () => {
+    const r = cmp([reg("i1", A, placa({ accesorios_visibles: ["disipador"] })), reg("i1", B, placa())]);
+    expect(r.estado).toBe("candidata_consistente");
+    expect(r.hallazgos).toContainEqual(expect.objectContaining({ tipo: "advertencia", atributo: "accesorios_visibles" }));
+    expect(r.conflicto_identidad).toBe(false);
+  });
+
+  it("ausencia de placa: ambos modelos válidos informan false", () => {
+    const r = cmp([reg("i1", A, obs({ presencia_de_placa: false })), reg("i1", B, obs({ presencia_de_placa: false }))]);
+    expect(r.estado).toBe("sin_placa");
+    expect(r.identidad).toBeNull();
+  });
+
+  it("presencia desconocida: null, conflicto o un solo modelo que informa false", () => {
+    expect(cmp([reg("i1", A, obs({ presencia_de_placa: null })), reg("i1", B, obs({ presencia_de_placa: null }))]).estado).toBe("presencia_indeterminada");
+    const conflicto = cmp([reg("i1", A, placa()), reg("i1", B, obs({ presencia_de_placa: false }))]);
+    expect(conflicto.estado).toBe("presencia_indeterminada");
+    expect(conflicto.identidad).toBeNull();
+    expect(conflicto.contradicciones).toContainEqual(expect.objectContaining({ atributo: "presencia_de_placa", nivel: "presencia" }));
+    expect(cmp([reg("i1", A, obs({ presencia_de_placa: false }))], [{ imagen_id: "i1", modelo: B }]).estado).toBe("presencia_indeterminada");
+  });
+
+  it("fallo de proveedor no equivale a ausencia: si el otro ve placa y aporta candidato, provisional", () => {
+    const r = cmp([reg("i1", B, placa())], [{ imagen_id: "i1", modelo: A }]);
+    expect(r.estado).toBe("provisional");
+    expect(r.identidad?.modelo_comercial).toBe("Placa Demo X1");
+  });
+
+  it("fallo de proveedor sin candidato razonable: no se genera identidad provisional", () => {
+    const r = cmp([reg("i1", B, obs())], [{ imagen_id: "i1", modelo: A }]);
+    expect(r.estado).toBe("placa_desconocida");
+    expect(r.identidad).toBeNull();
+  });
+
+  it("placa visible sin candidato razonable: placa_desconocida y se pide la serigrafía", () => {
+    const r = cmp([reg("i1", A, obs({ fabricante: "Ejemplo Labs" })), reg("i1", B, obs())]);
+    expect(r.estado).toBe("placa_desconocida");
+    expect(r.evidencia_solicitada?.codigo).toBe("serigrafia_modelo_fabricante");
+  });
+
+  it("imagen con disipador: zonas ocultas como dudosas y advertencias conservadas, sin inventar datos", () => {
+    const o = placa({
+      accesorios_visibles: ["disipador"],
+      componentes_dudosos: ["chip bajo el disipador"],
+      advertencias_imagen: [{ tipo: "obstruccion", descripcion: "disipador sobre el SoC" }],
+    });
+    const r = cmp([reg("i1", A, o), reg("i1", B, o)]);
+    expect(r.estado).toBe("candidata_consistente");
+    expect(r.advertencias_imagen).toHaveLength(2);
+    expect(r.identidad?.sku).toBeNull();
+    expect(r.identidad?.revision_hardware).toBeNull();
+  });
+
+  it("modelos casi idénticos (difieren en un número) son conflicto de identidad", () => {
+    const r = cmp([reg("i1", A, placa({ modelo_comercial: "Placa Demo X1" })), reg("i1", B, placa({ modelo_comercial: "Placa Demo X2" }))]);
+    expect(r.estado).toBe("ambigua");
+    expect(r.candidatos.map((c) => c.atributos.modelo_comercial).sort()).toEqual(["Placa Demo X1", "Placa Demo X2"]);
+  });
+
+  it("foto adicional que contradice la anterior: contradicción entre imágenes con procedencia", () => {
+    const r = cmp([
+      reg("i1", A, placa(), 1),
+      reg("i1", B, placa(), 1),
+      reg("i2", A, placa({ modelo_comercial: "Placa Demo X2" }), 2),
+      reg("i2", B, placa({ modelo_comercial: "Placa Demo X2" }), 2),
+    ]);
+    expect(r.estado).toBe("ambigua");
+    const c = r.contradicciones.find((x) => x.atributo === "modelo_comercial")!;
+    expect(c.tipo).toBe("entre_imagenes");
+    expect(new Set(c.valores.map((v) => `${v.imagen_id}:${v.modelo}:${v.ronda}`)).size).toBe(4);
+  });
+
+  it("dudas declaradas sobre un atributo de identidad impiden candidata_consistente", () => {
+    const r = cmp([reg("i1", A, placa({ datos_dudosos: [{ atributo: "modelo_comercial", descripcion: "serigrafía parcial" }] })), reg("i1", B, placa())]);
+    expect(r.estado).toBe("provisional");
+  });
+
+  it("modelo comercial aportado por un solo modelo: provisional", () => {
+    const r = cmp([reg("i1", A, placa()), reg("i1", B, obs({ fabricante: "Ejemplo Labs" }))]);
+    expect(r.estado).toBe("provisional");
+  });
+
+  it("la evidencia es siempre afirmada por el modelo, nunca verificada", () => {
+    const r = cmp([reg("i1", A, placa({ evidencia_visual: [{ rasgo: "texto", ubicacion: null }] })), reg("i1", B, placa())]);
+    expect(r.evidencias.every((e) => e.origen === "afirmada_por_modelo")).toBe(true);
+    expect(r.candidatos.every((c) => c.origen === "afirmada_por_modelo")).toBe(true);
+  });
+});
+
+describe("comparador: propiedades (tarea 4.5)", () => {
+  const nombre = fc.constantFrom("Placa Demo X1", "Placa Demo X2", "placa-demo-x1", "Placa Demo X1 Pro", null);
+  const variante = fc.constantFrom("con pines", "sin pines", null);
+  const sku = fc.constantFrom("DX1-001", "DX1-002", null);
+  const presencia = fc.constantFrom(true, true, true, false, null);
+  const observacion = fc.record({ n: nombre, v: variante, s: sku, p: presencia }).map(({ n, v, s, p }) =>
+    obs({ presencia_de_placa: p, fabricante: n ? "Ejemplo Labs" : null, modelo_comercial: n, variante_fisica: v, sku: s }),
+  );
+  const conjunto = fc
+    .array(fc.tuple(fc.constantFrom("i1", "i2", "i3"), fc.constantFrom(A, B), observacion), { minLength: 1, maxLength: 6 })
+    .map((xs) => {
+      const vistos = new Set<string>();
+      return xs
+        .filter(([img, m]) => (vistos.has(img + m) ? false : (vistos.add(img + m), true)))
+        .map(([img, m, o]) => reg(img, m, o, Number(img.slice(1))));
+    });
+
+  it("es determinista", () => {
+    fc.assert(
+      fc.property(conjunto, (os) => {
+        expect(cmp(os)).toEqual(cmp(os));
+      }),
+    );
+  });
+
+  it("no depende del orden de modelos ni de imágenes", () => {
+    fc.assert(
+      fc.property(conjunto, fc.infiniteStream(fc.nat()), (os, aleatorio) => {
+        const permutado = [...os].map((o) => [o, aleatorio.next().value as number] as const).sort((a, b) => a[1] - b[1]).map(([o]) => o);
+        expect(cmp(permutado)).toEqual(cmp(os));
+      }),
+    );
+  });
+
+  it("nunca asigna identidad provisional ni consistente sin candidato", () => {
+    fc.assert(
+      fc.property(conjunto, (os) => {
+        const r = cmp(os);
+        if (r.estado === "provisional" || r.estado === "candidata_consistente") expect(r.candidatos.length).toBeGreaterThan(0);
+        if (r.estado === "candidata_consistente") expect(r.contradicciones.filter((c) => c.nivel !== "otro")).toHaveLength(0);
+      }),
+    );
+  });
+});

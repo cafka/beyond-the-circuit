@@ -1,0 +1,32 @@
+{
+  "name": "@btc/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest --run",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "test:integracion-real": "vitest --run --config vitest.integracion-real.config.ts",
+    "ledger:init": "tsx src/presupuesto/inicializarLedger.ts",
+    "diagnostico:modelos": "tsx src/diagnostico/modelos.ts"
+  },
+  "dependencies": {
+    "@btc/shared": "*",
+    "@fastify/static": "^11.0.0",
+    "@google/genai": "^3.6.1",
+    "fastify": "^5.12.8",
+    "image-size": "^2.3.0",
+    "tsx": "^4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

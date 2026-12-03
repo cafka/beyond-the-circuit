@@ -1,0 +1,19 @@
+# Dependencias y herramientas locales
+node_modules/
+.tools/
+
+# Generados
+dist/
+build/
+coverage/
+*.log
+*.tsbuildinfo
+
+# Secretos y estado local (el ledger de presupuesto real no se versiona)
+.env
+.env.*
+!.env.example
+data/
+
+# Registros estructurados (pueden contener prompts y respuestas en modo diagnóstico)
+logs/

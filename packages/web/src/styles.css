@@ -1,0 +1,49 @@
+:root {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+  color: #1b1f24;
+  background: #f4f6f8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.app { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+header { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; }
+h1 { margin: 0; font-size: 1.6rem; }
+h2 { font-size: 1.3rem; margin-top: 0; }
+h3 { font-size: 1.05rem; margin-bottom: 0.3rem; }
+.ayuda { color: #4a5560; font-size: 0.92rem; }
+.tarjeta { background: #fff; border: 1px solid #d5dbe1; border-radius: 0.6rem; padding: 1rem; margin: 1rem 0; }
+.acciones { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0.8rem 0; }
+button, .boton-archivo {
+  font: inherit; padding: 0.6rem 1rem; border-radius: 0.4rem; border: 1px solid #0b5cad;
+  background: #0b5cad; color: #fff; cursor: pointer; min-height: 2.75rem;
+}
+button.secundario { background: #fff; color: #0b5cad; }
+button:disabled, .boton-archivo.deshabilitado { opacity: 0.55; cursor: not-allowed; }
+button:focus-visible, select:focus-visible, .boton-archivo:focus-within, h2:focus-visible { outline: 3px solid #f5a623; outline-offset: 2px; }
+.boton-archivo { display: inline-flex; align-items: center; position: relative; }
+.boton-archivo input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+select { font: inherit; padding: 0.3rem; }
+.camara video { width: 100%; max-height: 60vh; background: #000; border-radius: 0.4rem; }
+.error { background: #fdecec; border: 1px solid #c62828; color: #7a1414; padding: 0.7rem; border-radius: 0.4rem; margin: 0.8rem 0; display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.aviso { background: #fff7e0; border: 1px solid #c79100; padding: 0.7rem; border-radius: 0.4rem; }
+.simulado { background: #eef3fb; border: 1px dashed #0b5cad; padding: 0.5rem 0.8rem; border-radius: 0.4rem; }
+.estado { display: flex; gap: 0.8rem; align-items: flex-start; border-left: 6px solid #6b7785; padding: 0.4rem 0.8rem; margin: 0.8rem 0; }
+.estado p { margin: 0.2rem 0 0; }
+.estado .icono { font-size: 1.6rem; font-weight: bold; min-width: 1.6rem; text-align: center; }
+.estado-candidata_consistente { border-color: #2e7d32; }
+.estado-provisional { border-color: #c79100; }
+.estado-ambigua, .estado-presencia_indeterminada, .estado-placa_desconocida { border-color: #ef6c00; }
+.estado-sin_placa, .estado-imagen_invalida { border-color: #c62828; }
+.identidad { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.4rem 1rem; margin: 0; }
+.identidad dt { font-size: 0.85rem; color: #4a5560; }
+.identidad dd { margin: 0; font-weight: 600; }
+.identidad dd.nulo { font-weight: normal; font-style: italic; color: #4a5560; }
+.solicitud { background: #f0f7f0; border-radius: 0.4rem; padding: 0.2rem 0.8rem; }
+.tabla { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 0.85rem; width: 100%; }
+th, td { border: 1px solid #d5dbe1; padding: 0.3rem 0.4rem; text-align: left; }
+@media (max-width: 30rem) {
+  .app { padding: 0.6rem; }
+  .acciones > * { flex: 1 1 100%; justify-content: center; }
+}

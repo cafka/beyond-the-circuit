@@ -1,0 +1,3 @@
+# En Markdown, dos espacios al final de una línea son un salto de línea intencional:
+# git diff --check no debe tratarlos como error. El resto de las comprobaciones sigue activo.
+*.md whitespace=-trailing-space

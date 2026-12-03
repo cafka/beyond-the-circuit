@@ -1,0 +1,25 @@
+{
+  "name": "beyond-the-circuit",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Beyond the Circuit: identificación visual de placas electrónicas",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build -w @btc/web",
+    "start": "npm run build && npm run start -w @btc/server",
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @btc/server\" \"npm run dev -w @btc/web\"",
+    "e2e": "npm run build -w @btc/web && npm run e2e -w @btc/web",
+    "ledger:init": "npm run ledger:init -w @btc/server --"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}
