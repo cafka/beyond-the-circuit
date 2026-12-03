@@ -340,6 +340,34 @@ afterEach(() => {
 });
 
 describe("HttpResourceRetriever authorization and network ordering", () => {
+  it("retrieves an allow-listed public HTTPS resource without a budget reservation", async () => {
+    const context = setup();
+    const dns = new FakeDnsResolver({ "official.example": [PUBLIC_ADDRESS] });
+    const transport = new FakeHttpTransport({
+      [INITIAL]: response(200, pdf("public"), { "content-type": "application/pdf" }),
+    });
+    const { authorization: _authorization, ...baseRequest } = context.request();
+
+    const result = await context.createRetriever(dns, transport).retrieve({
+      ...baseRequest,
+      publicOperation: {
+        mode: "public_https",
+        limits: LIMITS,
+        format: "pdf",
+        requestHeaderProfile: null,
+      },
+    }, new AbortController().signal);
+
+    expect(result).toMatchObject({ ok: true, attempt: { result: "ok" } });
+    expect(dns.calls).toEqual(["official.example"]);
+    expect(transport.calls).toHaveLength(1);
+    expect(context.database.connection.prepare("SELECT COUNT(*) AS count FROM attempt_reservations").get())
+      .toEqual({ count: 0 });
+    expect(context.database.connection.prepare(
+      "SELECT result FROM operational_records WHERE kind = 'resource_retrieval'",
+    ).get()).toEqual({ result: "succeeded" });
+  });
+
   it("commits a matching discovery reservation before DNS and transport", async () => {
     const context = setup([INITIAL], LIMITS, "documentation_discovery");
     const events: string[] = [];
@@ -438,6 +466,33 @@ describe("HttpResourceRetriever authorization and network ordering", () => {
 });
 
 describe("HttpResourceRetriever SSRF, size, and media enforcement", () => {
+  it("keeps DNS public-IP enforcement in direct public mode", async () => {
+    const context = setup();
+    const dns = new FakeDnsResolver({
+      "official.example": [{ address: "169.254.169.254", family: 4 }],
+    });
+    const transport = new FakeHttpTransport({});
+    const { authorization: _authorization, ...baseRequest } = context.request();
+
+    const result = await context.createRetriever(dns, transport).retrieve({
+      ...baseRequest,
+      publicOperation: {
+        mode: "public_https",
+        limits: LIMITS,
+        format: "pdf",
+        requestHeaderProfile: null,
+      },
+    }, new AbortController().signal);
+
+    expect(result).toMatchObject({
+      ok: false,
+      attempt: { result: "blocked_security", failure: { code: "dns_address_blocked" } },
+    });
+    expect(transport.calls).toHaveLength(0);
+    expect(context.database.connection.prepare("SELECT COUNT(*) AS count FROM attempt_reservations").get())
+      .toEqual({ count: 0 });
+  });
+
   for (const blockedAddress of ["127.0.0.1", "10.0.0.8", "192.0.2.10", "169.254.169.254"]) {
     it(`blocks reserved DNS address ${blockedAddress} before transport`, async () => {
       const context = setup();

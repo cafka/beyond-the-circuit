@@ -552,17 +552,18 @@ export class HttpResourceRetriever implements ResourceRetriever {
 
     try {
       this.validateRequest(request);
+      const operationPolicy = request.publicOperation ?? request.authorization!;
       safeLocator = request.adapterLocator.locator;
-      assertHardLimits(request.authorization.limits, this.options.hardLimits);
+      assertHardLimits(operationPolicy.limits, this.options.hardLimits);
       slot = await this.concurrency.acquire(
-        request.authorization.authorizationId,
-        request.authorization.limits.concurrent_operations,
+        request.publicOperation === undefined ? request.authorization!.authorizationId : `public:${request.source.publisher}`,
+        operationPolicy.limits.concurrent_operations,
         callerSignal,
       );
       timer = this.options.clock.schedule(() => {
         timedOut = true;
         operationAbort.abort(new Error("retrieval_timeout"));
-      }, request.authorization.limits.operation_timeout_ms);
+      }, operationPolicy.limits.operation_timeout_ms);
       if (callerSignal.aborted) operationAbort.abort(callerSignal.reason);
 
       const visitedLocators: string[] = [];
@@ -572,7 +573,7 @@ export class HttpResourceRetriever implements ResourceRetriever {
       let finalHttpStatus: number | null = null;
 
       while (finalBytes === null) {
-        if (visitedLocators.length >= request.authorization.limits.network_attempts) {
+        if (visitedLocators.length >= operationPolicy.limits.network_attempts) {
           throw new RetrievalError(
             "blocked_security", "network_attempt_limit_exceeded", "Network attempt limit was exceeded", false,
           );
@@ -581,22 +582,7 @@ export class HttpResourceRetriever implements ResourceRetriever {
         const currentUrl = this.assertPublisherLocator(request.source.publisher, currentLocator);
         visitedLocators.push(currentUrl.toString());
         const hopIndex = visitedLocators.length - 1;
-        const response = await this.options.budgetGuard.invoke({
-          authorizationId: request.authorization.authorizationId,
-          operationId: `${request.operationId}:hop:${hopIndex}`,
-          operationKind: request.operationKind,
-          exactResource: currentUrl.toString(),
-          adapterIdAndVersion: `${request.adapterLocator.adapterId}@${request.adapterLocator.adapterVersion}`,
-          converterIdAndVersion: null,
-          format: request.authorization.format,
-          requestHeaderProfile: request.authorization.requestHeaderProfile,
-          conservativeAmount: request.authorization.conservativeAmount,
-          currencyOrCredit: request.authorization.currencyOrCredit,
-          isolation: request.authorization.isolation,
-          limits: request.authorization.limits,
-          correlationId: request.correlationId,
-          analysisVersionId: request.analysisVersionId,
-        }, async () => {
+        const fetchPublicHop = async () => {
           const addresses = await this.options.dnsResolver.resolve(currentUrl.hostname, operationAbort.signal);
           const address = this.validateResolvedAddresses(addresses);
           let transportResponse: HttpTransportResponse;
@@ -632,7 +618,7 @@ export class HttpResourceRetriever implements ResourceRetriever {
           try {
             rawBytes = await collectResponseBody(
               transportResponse,
-              request.authorization.limits.response_bytes,
+              operationPolicy.limits.response_bytes,
             );
           } catch (error) {
             if (operationAbort.signal.aborted) {
@@ -647,14 +633,29 @@ export class HttpResourceRetriever implements ResourceRetriever {
             }
             throw error;
           }
-          return {
-            value: { status: transportResponse.status, headers: transportResponse.headers, rawBytes } satisfies BufferedResponse,
-            providerUsage: null,
-          };
-        });
+          return { status: transportResponse.status, headers: transportResponse.headers, rawBytes } satisfies BufferedResponse;
+        };
+        const response = request.publicOperation === undefined
+          ? await this.options.budgetGuard.invoke({
+              authorizationId: request.authorization!.authorizationId,
+              operationId: `${request.operationId}:hop:${hopIndex}`,
+              operationKind: request.operationKind,
+              exactResource: currentUrl.toString(),
+              adapterIdAndVersion: `${request.adapterLocator.adapterId}@${request.adapterLocator.adapterVersion}`,
+              converterIdAndVersion: null,
+              format: request.authorization!.format,
+              requestHeaderProfile: request.authorization!.requestHeaderProfile,
+              conservativeAmount: request.authorization!.conservativeAmount,
+              currencyOrCredit: request.authorization!.currencyOrCredit,
+              isolation: request.authorization!.isolation,
+              limits: request.authorization!.limits,
+              correlationId: request.correlationId,
+              analysisVersionId: request.analysisVersionId,
+            }, async () => ({ value: await fetchPublicHop(), providerUsage: null }))
+          : await fetchPublicHop();
 
         if (REDIRECT_STATUSES.has(response.status)) {
-          if (redirectCount >= request.authorization.limits.redirects) {
+          if (redirectCount >= operationPolicy.limits.redirects) {
             throw new RetrievalError(
               "blocked_security", "redirect_limit_exceeded", "Redirect limit was exceeded", false, response.status,
             );
@@ -689,7 +690,7 @@ export class HttpResourceRetriever implements ResourceRetriever {
         finalBytes = decodeResponseBody(
           response.rawBytes,
           response.headers["content-encoding"],
-          request.authorization.limits.decompressed_bytes,
+          operationPolicy.limits.decompressed_bytes,
         );
         finalMediaType = assertMediaType(finalBytes, response.headers["content-type"], request.acceptedMediaTypes);
       }
@@ -711,7 +712,7 @@ export class HttpResourceRetriever implements ResourceRetriever {
         createdAt: this.options.clock.now().toISOString(),
         bytes: streamBytes(finalBytes),
         expectation: {
-          maxBytes: request.authorization.limits.decompressed_bytes,
+          maxBytes: operationPolicy.limits.decompressed_bytes,
           expectedSha256: checksum,
         },
         prepareActivation: (artifact, transaction) => {
@@ -723,7 +724,7 @@ export class HttpResourceRetriever implements ResourceRetriever {
             started_at: startedAt,
             duration_ms: elapsedMilliseconds(this.options.clock, started),
             result: "ok",
-            request_header_profile: request.authorization.requestHeaderProfile,
+            request_header_profile: operationPolicy.requestHeaderProfile,
             failure: null,
             artifact_id: artifact.id,
           };
@@ -783,7 +784,7 @@ export class HttpResourceRetriever implements ResourceRetriever {
         started_at: startedAt,
         duration_ms: elapsedMilliseconds(this.options.clock, started),
         result: failure.result,
-        request_header_profile: request.authorization.requestHeaderProfile,
+        request_header_profile: request.publicOperation?.requestHeaderProfile ?? request.authorization?.requestHeaderProfile ?? null,
         failure: sourceFailure(failure),
         artifact_id: null,
       };
@@ -818,6 +819,12 @@ export class HttpResourceRetriever implements ResourceRetriever {
   }
 
   private validateRequest(request: RetrievalRequest): void {
+    if ((request.publicOperation === undefined) === (request.authorization === undefined)) {
+      throw new RetrievalError(
+        "blocked_security", "invalid_request", "Exactly one retrieval admission mode is required", false,
+      );
+    }
+    const operationPolicy = request.publicOperation ?? request.authorization!;
     if (!isAdapterProducedResourceLocator(request.adapterLocator)) {
       throw new RetrievalError("blocked_security", "adapter_locator_required", "Adapter-produced locator is required", false);
     }
@@ -850,15 +857,15 @@ export class HttpResourceRetriever implements ResourceRetriever {
       if (profile.publisher !== request.source.publisher
         || !sameRequestHeaderProfileReference(
           requestHeaderProfileReference(profile),
-          request.authorization.requestHeaderProfile,
+          operationPolicy.requestHeaderProfile,
         )) {
         throw new RetrievalError(
           "blocked_security", "invalid_request", "Request header profile does not match publisher or authorization", false,
         );
       }
-    } else if (request.authorization.requestHeaderProfile !== null) {
+    } else if (operationPolicy.requestHeaderProfile !== null) {
       throw new RetrievalError(
-        "blocked_security", "invalid_request", "Authorization header profile scope does not match retrieval", false,
+        "blocked_security", "invalid_request", "Configured header profile scope does not match retrieval", false,
       );
     }
     if ([request.operationId, request.correlationId, request.attemptId, request.artifactId,
@@ -934,6 +941,8 @@ export class HttpResourceRetriever implements ResourceRetriever {
     redirectCount: number,
     success?: { readonly artifact: { readonly id: string }; readonly checksum: string; readonly mediaType: string },
   ): void {
+    const operationPolicy = request.publicOperation ?? request.authorization;
+    const profileReference = operationPolicy?.requestHeaderProfile ?? null;
     this.options.recorder.record({
       id: this.options.nextId(),
       analysisVersionId: request.analysisVersionId,
@@ -943,8 +952,8 @@ export class HttpResourceRetriever implements ResourceRetriever {
         locator: request.adapterLocator.locator,
         adapter: `${request.adapterLocator.adapterId}@${request.adapterLocator.adapterVersion}`,
         acceptedMediaTypes: request.acceptedMediaTypes,
-        requestHeaderProfile: request.authorization.requestHeaderProfile,
-        limits: request.authorization.limits,
+        requestHeaderProfile: profileReference,
+        limits: operationPolicy?.limits ?? this.options.hardLimits,
       }),
       correlationId: request.correlationId,
       startedAt: started.toISOString(),
@@ -969,9 +978,9 @@ export class HttpResourceRetriever implements ResourceRetriever {
         redirect_count: redirectCount,
         adapter_id: request.adapterLocator.adapterId,
         adapter_version: request.adapterLocator.adapterVersion,
-        request_header_profile_id: request.authorization.requestHeaderProfile?.id ?? null,
-        request_header_profile_version: request.authorization.requestHeaderProfile?.version ?? null,
-        request_header_profile_sha256: request.authorization.requestHeaderProfile?.sha256 ?? null,
+        request_header_profile_id: profileReference?.id ?? null,
+        request_header_profile_version: profileReference?.version ?? null,
+        request_header_profile_sha256: profileReference?.sha256 ?? null,
       },
     });
   }

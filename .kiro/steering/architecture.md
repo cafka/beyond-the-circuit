@@ -6,6 +6,8 @@ inclusion: always
 
 *Documento de contexto para Kiro · Versión 1.3 propuesta para revisión · 2 de diciembre de 2026*
 
+> **Nota de sustitución — decisión de la propietaria del 2 de diciembre de 2026:** la política de consumo global y ejecución segura definida en las secciones 7.1 y 7.3 sustituye cualquier exigencia previa de autorización, manifiesto, revisión, aprobación o reserva por operación para recuperación pública HTTPS, conversión local gratuita y admisión E2E real.
+
 ## 1. Objetivo y propósito
 
 Beyond the Circuit es una aplicación educativa para reconocer placas electrónicas a partir de fotografías, investigar su documentación oficial, representar su geometría y componentes con el grado de fidelidad que la evidencia permita y ofrecer una exploración interactiva mediante fichas didácticas. Debe funcionar con placas de distintos fabricantes, familias, generaciones y niveles de documentación. El sistema no debe limitarse a las placas usadas durante las pruebas.  
@@ -59,11 +61,19 @@ La elección del modelo 3D y su nivel de detalle debe derivarse de fuentes y med
 
 ### 7.1. Costos y validación incremental
 
-Los modelos serán configurables e intercambiables. Verificar sus identificadores reales, disponibilidad y tarifas antes de invocar las APIs. Diseñar límites configurables de tiempo, reintentos y gasto; registrar por consulta modelo, duración, tokens y costo cuando estén disponibles. No inferir costo a partir de la latencia. No ejecutar llamadas pagas ni investigaciones redundantes sin autorización explícita de la usuaria. Usar proveedores simulados para las pruebas deterministas; separar las pruebas reales de integración y autorizarlas expresamente. No afirmar que una prueba omitida o simulada valida una integración real.
+Los modelos serán configurables e intercambiables. Verificar sus identificadores reales, disponibilidad y tarifas antes de invocar las APIs. Los usos de Gemini y de otros servicios externos de IA pagos compartirán un único límite global de consumo configurable y un libro de costos, ambos aplicados del lado del servidor. Registrar por consulta modelo, duración, tokens y costo cuando estén disponibles; no inferir costo a partir de la latencia. La admisión de una llamada paga dependerá del límite global vigente y no de aprobaciones, manifiestos ni reservas por llamada. Usar proveedores simulados para las pruebas deterministas y etiquetar de forma inequívoca los resultados reales, simulados y de fixture; ningún resultado simulado o de fixture podrá presentarse como real. Una prueba omitida, simulada o basada en fixtures no valida una integración real.
 
 ### 7.2. Ejecución de validaciones en Windows
 
 Ejecutar desde la raíz del repositorio. Al inicio de cada nueva sesión de ejecución que necesite Node o npm, establecer `$env:Path = "$PWD\.tools\node;$env:Path"` y, a continuación, usar el comando incluido `.\.tools\node\npm.cmd`. Los scripts de prueba de los paquetes ya incluyen `--run`; pasar únicamente la ruta de la prueba después de `--`, usando rutas correctas para el directorio de trabajo. Limitar las validaciones enfocadas a 120 segundos. Ante fallos repetidos de la herramienta, detener los reintentos y proporcionar el comando manual exacto.
+
+### 7.3. Recuperación pública, conversión local y reintentos
+
+El descubrimiento y la descarga de documentación y CAD mediante HTTPS público, la conversión local y gratuita de STEP a GLB y la admisión de recorridos E2E reales no requieren autorización por operación, manifiesto de revisión, aprobación monetaria ni reserva de intento. Los manifiestos y preflight pueden conservarse como artefactos opcionales de reproducibilidad o depuración, pero no condicionan la ejecución en tiempo de operación.
+
+Las credenciales permanecerán en el servidor. La recuperación de recursos conservará HTTPS y controles contra SSRF, resolución DNS o IP no permitida, redirecciones inseguras, tamaños o tiempos excedidos y concurrencia fuera de límite. Los artefactos conservarán sumas de comprobación, verificaciones de integridad y cuarentena; la persistencia conservará integridad SQL, procedencia de fuentes y registro operativo. El límite global y el libro de costos definidos en 7.1 regirán todo uso pago de IA externa.
+
+Los fallos históricos permanecerán como evidencia inmutable, pero no bloquearán de forma permanente un nuevo intento válido. La idempotencia impedirá duplicar trabajo ya completado con éxito sin convertir un fallo previo en una prohibición de reintento.
 
 ## 8. Evidencia existente y decisiones aún abiertas
 
@@ -87,6 +97,6 @@ Estas reglas se aplican a Kiro y a todos sus subagentes durante la implementaci�
 - Evitar releer documentos que no hayan cambiado.
 - Postergar pruebas exhaustivas, refinamientos y optimizaciones que no sean imprescindibles para el funcionamiento inmediato.
 - Concentrar el trabajo en código funcional, integración entre módulos y resultados reales observables.
-- Conservar la trazabilidad de las fuentes documentales, los controles presupuestarios y las medidas de seguridad existentes.
+- Conservar la trazabilidad de las fuentes documentales, las medidas de seguridad existentes y la aplicación del límite global de consumo con su libro de costos para IA externa paga.
 
 La prioridad operativa es completar el primer ciclo funcional con recuperación documental, descubrimiento y conversión CAD a GLB, visualización 3D, asociación de componentes, fichas educativas y persistencia en el catálogo. Las pruebas omitidas o postergadas deben permanecer registradas sin declararse aprobadas.

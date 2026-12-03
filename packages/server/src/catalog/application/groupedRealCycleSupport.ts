@@ -187,3 +187,187 @@ export function mapVerifiableComponents(
   if (rp1 !== null) result.push({ componentId: "component-rpi5-rp1", officialName: "RP1", nodeName: rp1, factId: "rp1" });
   return result;
 }
+
+export const PYTHON_OCP_PACKAGE_VERSION = "7.9.3.1.1" as const;
+export const PYTHON_OCP_INSTALL_COMMAND = 'winget install --exact --id Python.Python.3.12 --scope user --accept-package-agreements --accept-source-agreements; if ($LASTEXITCODE -eq 0) { py -3.12 -m pip install --requirement "packages/server/scripts/requirements-cad-conversion.txt" }' as const;
+
+export interface PythonOcpRuntime {
+  readonly executablePath: string;
+  readonly launcherArguments: readonly string[];
+  readonly packageVersion: typeof PYTHON_OCP_PACKAGE_VERSION;
+}
+
+export interface GroupedPythonConverterProjection {
+  readonly id: string;
+  readonly version: string;
+  readonly executableId: "cadquery-ocp";
+  readonly executableVersion: typeof PYTHON_OCP_PACKAGE_VERSION;
+  readonly executablePath: string;
+  readonly launcherArguments: readonly string[];
+  readonly allowedInputFormats: readonly string[];
+  readonly outputFormat: "glb";
+}
+
+export interface GroupedConverterConfiguration {
+  readonly converter?: {
+    readonly id: string;
+    readonly version: string;
+    readonly allowed_input_formats: readonly string[];
+    readonly output_format: string;
+  };
+}
+
+/** Projects the versioned local converter configuration onto the detected Python runtime. */
+export function projectGroupedPythonConverter(
+  configuration: GroupedConverterConfiguration,
+  runtime: PythonOcpRuntime,
+): GroupedPythonConverterProjection {
+  const converter = configuration.converter;
+  if (converter === undefined) throw new Error("Cycle configuration omits the grouped converter contract");
+  if (converter.output_format !== "glb" || !converter.allowed_input_formats.includes("step")) {
+    throw new Error("Grouped converter configuration does not allow STEP to GLB");
+  }
+  if (runtime.packageVersion !== PYTHON_OCP_PACKAGE_VERSION) {
+    throw new Error(`cadquery-ocp ${PYTHON_OCP_PACKAGE_VERSION} is required`);
+  }
+  return {
+    id: converter.id,
+    version: converter.version,
+    executableId: "cadquery-ocp",
+    executableVersion: runtime.packageVersion,
+    executablePath: runtime.executablePath,
+    launcherArguments: [...runtime.launcherArguments],
+    allowedInputFormats: ["step"],
+    outputFormat: "glb",
+  };
+}
+
+export function buildPythonOcpConverterArguments(input: {
+  readonly launcherArguments: readonly string[];
+  readonly converterScriptPath: string;
+  readonly inputPath: string;
+  readonly outputPath: string;
+  readonly inputFormat: string;
+  readonly inputSha256: string;
+}): readonly string[] {
+  if (!/^[0-9a-f]{64}$/.test(input.inputSha256)) throw new Error("Python converter requires an exact lowercase source SHA-256");
+  if (!["step", "stp", "iges", "igs"].includes(input.inputFormat)) throw new Error("Python converter input format is not allow-listed");
+  return [
+    ...input.launcherArguments,
+    input.converterScriptPath,
+    "--input", input.inputPath,
+    "--output", input.outputPath,
+    "--input-format", input.inputFormat,
+    "--expected-source-sha256", input.inputSha256,
+    "--receipt", `${input.outputPath}.receipt.json`,
+  ];
+}
+
+export interface OperationFamilyAttempt {
+  readonly operationId: string;
+  readonly result: string;
+  readonly reusableArtifact: boolean;
+}
+
+export type OperationFamilyPlan =
+  | { readonly action: "reuse"; readonly operationId: string; readonly retryNumber: number | null }
+  | { readonly action: "attempt"; readonly operationId: string; readonly retryNumber: number };
+
+function operationFamilyRetryNumber(baseOperationId: string, operationId: string): number | null {
+  if (operationId === baseOperationId) return 0;
+  const prefix = `${baseOperationId}:retry:`;
+  if (!operationId.startsWith(prefix)) return null;
+  const suffix = operationId.slice(prefix.length);
+  if (!/^[1-9]\d*$/.test(suffix)) return null;
+  const retryNumber = Number(suffix);
+  return Number.isSafeInteger(retryNumber) ? retryNumber : null;
+}
+
+/**
+ * Plans one exact operation family without treating a historical failure's retryable flag as
+ * permanent family state. Occupied IDs include completed attempts, so a later valid run never
+ * repeats the same operation ID.
+ */
+export function planOperationFamily(input: {
+  readonly baseOperationId: string;
+  readonly attempts: readonly OperationFamilyAttempt[];
+  readonly occupiedOperationIds: readonly string[];
+  readonly remainingAttempts: number;
+}): OperationFamilyPlan {
+  const reusable = input.attempts.filter((attempt) => attempt.result === "ok" && attempt.reusableArtifact);
+  if (reusable.length > 1) {
+    throw new Error(`Multiple successful reusable attempts exist for operation family ${input.baseOperationId}`);
+  }
+  if (reusable.length === 1) {
+    const operationId = reusable[0]!.operationId;
+    return {
+      action: "reuse",
+      operationId,
+      retryNumber: operationFamilyRetryNumber(input.baseOperationId, operationId),
+    };
+  }
+  if (!Number.isSafeInteger(input.remainingAttempts) || input.remainingAttempts < 1) {
+    throw new Error(`No configured attempt remains for unfinished operation family ${input.baseOperationId}`);
+  }
+  const occupied = new Set([
+    ...input.attempts.map((attempt) => attempt.operationId),
+    ...input.occupiedOperationIds,
+  ]);
+  const retryNumbers = [...occupied].flatMap((operationId) => {
+    const retryNumber = operationFamilyRetryNumber(input.baseOperationId, operationId);
+    return retryNumber === null ? [] : [retryNumber];
+  });
+  const nextRetry = retryNumbers.length === 0 ? 0 : Math.max(...retryNumbers) + 1;
+  return {
+    action: "attempt",
+    operationId: nextRetry === 0 ? input.baseOperationId : `${input.baseOperationId}:retry:${nextRetry}`,
+    retryNumber: nextRetry,
+  };
+}
+
+export interface GroupedResourceStatus {
+  readonly key: string;
+  readonly required: boolean;
+  readonly status: "downloaded" | "reused" | "failed";
+  readonly operationId: string | null;
+  readonly artifactId: string | null;
+  readonly failure: {
+    readonly category: string;
+    readonly code: string | null;
+    readonly message: string;
+  } | null;
+}
+
+/** Keeps optional documentation failure independent from the required STEP publication path. */
+export function groupedPublicationCoverage(input: {
+  readonly resources: readonly GroupedResourceStatus[];
+  readonly stepExtracted: boolean;
+  readonly converted: boolean;
+  readonly validated: boolean;
+  readonly mappingsComplete: boolean;
+  readonly cardsComplete: boolean;
+}): {
+  readonly canPublish: boolean;
+  readonly coverage: "complete" | "partial";
+  readonly unavailableResources: readonly string[];
+  readonly unavailableComponents: readonly string[];
+  readonly unavailableCards: readonly string[];
+} {
+  const unavailableResources = input.resources
+    .filter((resource) => resource.status === "failed")
+    .map((resource) => resource.key);
+  const requiredResourcesAvailable = input.resources
+    .filter((resource) => resource.required)
+    .every((resource) => resource.status !== "failed" && resource.artifactId !== null);
+  const canPublish = requiredResourcesAvailable && input.stepExtracted && input.converted && input.validated;
+  const unavailableComponents = input.mappingsComplete ? [] : ["component-rpi5-broadcom-2712zpkfsb00c1t"];
+  const unavailableCards = input.cardsComplete ? [] : ["verified-required-component-card"];
+  return {
+    canPublish,
+    coverage: unavailableResources.length === 0 && unavailableComponents.length === 0
+      && unavailableCards.length === 0 ? "complete" : "partial",
+    unavailableResources,
+    unavailableComponents,
+    unavailableCards,
+  };
+}

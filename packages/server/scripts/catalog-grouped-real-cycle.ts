@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PDFParse } from "pdf-parse";
@@ -22,16 +24,24 @@ import {
 } from "@btc/shared";
 import { AnalysisIngestor } from "../src/catalog/application/analysisIngestor";
 import { ArtifactLifecycleCoordinator } from "../src/catalog/application/artifactLifecycleCoordinator";
-import { BudgetGuard } from "../src/catalog/application/budgetGuard";
+import { DenyAllBudgetGuard } from "../src/catalog/application/budgetGuard";
 import { GlbValidator } from "../src/catalog/application/glbValidator";
 import {
+  buildPythonOcpConverterArguments,
   extractStepEntries,
   glbNodeNames,
+  groupedPublicationCoverage,
   mapVerifiableComponents,
   normalizeDocumentedFacts,
+  planOperationFamily,
+  projectGroupedPythonConverter,
   projectGroupedSourceCandidate,
   sha256,
+  type GroupedResourceStatus,
+  PYTHON_OCP_INSTALL_COMMAND,
+  PYTHON_OCP_PACKAGE_VERSION,
   type DocumentedFact,
+  type PythonOcpRuntime,
   type VerifiableComponentMapping,
 } from "../src/catalog/application/groupedRealCycleSupport";
 import { OperationalRecorder } from "../src/catalog/application/operationalRecorder";
@@ -75,7 +85,9 @@ const WORK_ROOT = resolve(ROOT, "data/catalog-workspaces");
 const WEB_ROOT = resolve(ROOT, "packages/web");
 const IDENTIFICATION = resolve(ROOT, ".kiro/specs/board-documentation-3d-catalog/inputs/raspberry-pi-5-identification-result.v1.json");
 const PHOTO = resolve(ROOT, "pruebas-reales/fotos/4.png");
-const WORKER = resolve(ROOT, "packages/server/scripts/opencascade-step-to-glb-worker.ts");
+const PYTHON_CONVERTER = resolve(ROOT, "packages/server/scripts/convert-step.py");
+const PYTHON_REQUIREMENTS = resolve(ROOT, "packages/server/scripts/requirements-cad-conversion.txt");
+const NPM_FALLBACK_WORKER = resolve(ROOT, "packages/server/scripts/opencascade-step-to-glb-worker.ts");
 const MANIFEST_PATH = resolve(DATA, "task-19.6-grouped-cad-cycle.manifest.v1.json");
 const REVIEW_PATH = resolve(DATA, "task-19.6-grouped-cad-cycle.review.v1.json");
 const AUTH_PATH = resolve(DATA, "task-19.6-grouped-cad-cycle.authorization.v1.json");
@@ -94,6 +106,34 @@ export const GROUPED_RESOURCES = [
 ] as const;
 const RESOURCES = GROUPED_RESOURCES;
 
+const CYCLE_CONFIG = {
+  schema_version: "btc-grouped-real-cycle-config/1.0",
+  id: "raspberry-pi-5-public-cad-cycle",
+  version: 1,
+  created_at: "2026-12-02T00:00:00.000Z",
+  resources: GROUPED_RESOURCES,
+  storage: { catalog_database_path: DB, artifact_root: ARTIFACT_ROOT, private_working_root: WORK_ROOT },
+  converter: {
+    id: "btc-opencascade-step-glb",
+    version: "1.0.0",
+    executable_id: "cadquery-ocp",
+    executable_version: PYTHON_OCP_PACKAGE_VERSION,
+    allowed_input_formats: ["step"] as const,
+    output_format: "glb" as const,
+  },
+  limits: {
+    network_attempts: 12,
+    conversion_attempts: 3,
+    concurrent_operations: 2,
+    redirects: 2,
+    response_bytes: MAX_DOWNLOAD_TOTAL,
+    decompressed_bytes: MAX_DOWNLOAD_TOTAL,
+    operation_timeout_ms: 600_000,
+    converter_cpu_ms: 600_000,
+    converter_output_bytes: MAX_CONVERTER_OUTPUT,
+  },
+} as const;
+
 const SCOPE: ApplicabilityScope = {
   manufacturer: "Raspberry Pi",
   family: "Raspberry Pi",
@@ -105,6 +145,42 @@ const SCOPE: ApplicabilityScope = {
   valid_from: null,
   valid_to: null,
 };
+
+async function requirePythonOcpRuntime(): Promise<PythonOcpRuntime> {
+  const requirements = (await readFile(PYTHON_REQUIREMENTS, "utf8")).trim();
+  if (requirements !== `cadquery-ocp==${PYTHON_OCP_PACKAGE_VERSION}`) {
+    throw new Error(`Pinned Python conversion requirements differ from cadquery-ocp==${PYTHON_OCP_PACKAGE_VERSION}`);
+  }
+  const configured = process.env.BTC_CAD_PYTHON?.trim();
+  const candidates = configured === undefined || configured.length === 0
+    ? [{ command: "py", arguments: ["-3"] }, { command: "python", arguments: [] }, { command: "python3", arguments: [] }]
+    : [{ command: configured, arguments: [] }];
+  const probe = [
+    "-c",
+    "import json,sys; from importlib.metadata import version; import OCP; print(json.dumps({'executable':sys.executable,'version':version('cadquery-ocp')}))",
+  ];
+  for (const candidate of candidates) {
+    const result = spawnSync(candidate.command, [...candidate.arguments, ...probe], {
+      cwd: ROOT,
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30_000,
+      shell: false,
+    });
+    if (result.status !== 0 || result.error !== undefined) continue;
+    try {
+      const parsed = JSON.parse(result.stdout.trim()) as { executable?: unknown; version?: unknown };
+      if (typeof parsed.executable === "string" && parsed.executable.length > 0
+          && parsed.version === PYTHON_OCP_PACKAGE_VERSION) {
+        return { executablePath: parsed.executable, launcherArguments: [], packageVersion: PYTHON_OCP_PACKAGE_VERSION };
+      }
+    } catch {
+      // Try the next local launcher. Probe output is never treated as a command.
+    }
+  }
+  throw new Error(`Python cadquery-ocp ${PYTHON_OCP_PACKAGE_VERSION} is required before network access. Install exactly with: ${PYTHON_OCP_INSTALL_COMMAND}`);
+}
+
 
 function canonicalJson(value: unknown): string {
   if (value === null || typeof value === "string" || typeof value === "boolean" || typeof value === "number") return JSON.stringify(value);
@@ -187,7 +263,7 @@ export interface GroupedRetrievalPolicy {
   readonly expectedMediaType: string;
   readonly acceptedMediaTypes: readonly string[];
   readonly requestHeaderProfile: PublicHtmlRequestHeaderProfile | null;
-  readonly authorizationRequestHeaderProfile: ReturnType<typeof requestHeaderProfileReference> | null;
+  readonly policyRequestHeaderProfile: ReturnType<typeof requestHeaderProfileReference> | null;
 }
 
 function profileAcceptsMedia(profile: PublicHtmlRequestHeaderProfile, mediaType: string): boolean {
@@ -195,55 +271,28 @@ function profileAcceptsMedia(profile: PublicHtmlRequestHeaderProfile, mediaType:
   return accepted.includes(mediaType.toLowerCase()) || accepted.includes("*/*");
 }
 
-/** Projects immutable manifest policy per exact resource and rejects ambiguous/global media policy. */
+/** Projects the versioned local policy for each exact public HTTPS resource. */
 export function projectGroupedRetrievalPolicies(
-  manifest: PreflightManifest,
-  authorization: BudgetAuthorization,
   headerProfile: PublicHtmlRequestHeaderProfile,
   descriptors: readonly GroupedResourceDescriptor[] = GROUPED_RESOURCES,
 ): readonly GroupedRetrievalPolicy[] {
-  if (manifest.resources.length !== descriptors.length) {
-    throw new Error("Reviewed manifest resource count differs from the grouped resource set");
-  }
   const expectedProfile = requestHeaderProfileReference(headerProfile);
-  const authorizedProfiles = authorization.request_header_profiles ?? [];
-  if (authorizedProfiles.length !== 1 || !sameJson(authorizedProfiles[0], expectedProfile)) {
-    throw new Error("Authorization request profile is ambiguous or differs from the reviewed checksum");
-  }
+  const seenLocators = new Set<string>();
   return descriptors.map((descriptor) => {
-    const matches = manifest.resources.filter((resource) => resource.exact_locator === descriptor.locator);
-    if (matches.length !== 1) {
-      throw new Error(`Reviewed manifest must contain exactly one policy for ${descriptor.locator}`);
+    const locator = new URL(descriptor.locator);
+    if (locator.protocol !== "https:" || seenLocators.has(locator.toString())) {
+      throw new Error(`Grouped resources require unique public HTTPS locators: ${descriptor.locator}`);
     }
-    const resource = matches[0]!;
-    if (resource.operation_kind !== "download" || resource.resource_kind !== descriptor.kind
-        || !authorization.exact_resources.includes(descriptor.locator)) {
-      throw new Error(`Reviewed resource scope differs for ${descriptor.locator}`);
-    }
-    if (!sameJson(resource.accepted_media_types, [descriptor.media])
-        || !authorization.allowed_formats.includes(descriptor.media)) {
-      throw new Error(`Reviewed media policy is not exact for ${descriptor.locator}`);
-    }
-    const acceptsHtml = resource.accepted_media_types.some((mediaType) =>
-      mediaType.toLowerCase().split(";", 1)[0]!.trim() === "text/html");
-    const profileReference = resource.request_header_profile ?? null;
-    if (acceptsHtml && profileReference === null) {
-      throw new Error(`Public HTML resource lacks its checksum-bound request profile: ${descriptor.locator}`);
-    }
-    if (profileReference !== null) {
-      if (!sameJson(profileReference, expectedProfile)
-          || !authorizedProfiles.some((profileReferenceFromAuthorization) =>
-            sameJson(profileReferenceFromAuthorization, expectedProfile))
-          || !profileAcceptsMedia(headerProfile, descriptor.media)) {
-        throw new Error(`Request profile policy is ambiguous or not checksum-bound for ${descriptor.locator}`);
-      }
+    seenLocators.add(locator.toString());
+    if (!profileAcceptsMedia(headerProfile, descriptor.media)) {
+      throw new Error(`Static request profile does not accept ${descriptor.media}`);
     }
     return {
       key: descriptor.key,
       expectedMediaType: descriptor.media,
-      acceptedMediaTypes: [...resource.accepted_media_types],
-      requestHeaderProfile: profileReference === null ? null : headerProfile,
-      authorizationRequestHeaderProfile: profileReference,
+      acceptedMediaTypes: [descriptor.media],
+      requestHeaderProfile: headerProfile,
+      policyRequestHeaderProfile: expectedProfile,
     };
   });
 }
@@ -258,14 +307,23 @@ async function readOptionalText(path: string): Promise<string | null> {
 }
 
 async function writeImmutableJson(path: string, value: unknown, label: string): Promise<void> {
+  const assertExisting = async (): Promise<void> => {
+    const text = await readFile(path, "utf8");
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch { throw new Error(`Existing ${label} is invalid JSON and will not be overwritten`); }
+    if (!sameJson(parsed, value)) throw new Error(`Existing ${label} differs from the resumed exact result and will not be overwritten`);
+  };
   const existing = await readOptionalText(path);
   if (existing !== null) {
-    let parsed: unknown;
-    try { parsed = JSON.parse(existing); } catch { throw new Error(`Existing ${label} is invalid JSON and will not be overwritten`); }
-    if (!sameJson(parsed, value)) throw new Error(`Existing ${label} differs from the resumed exact result and will not be overwritten`);
+    await assertExisting();
     return;
   }
-  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+  try {
+    await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    await assertExisting();
+  }
 }
 
 function assertExactProfileBindings(
@@ -332,7 +390,7 @@ async function groupedRecords(headerProfile: PublicHtmlRequestHeaderProfile): Pr
       executable_id: "opencascade-tools",
       executable_version: "0.0.9",
       executable_path: process.execPath,
-      fixed_arguments: ["--import", "tsx", WORKER, "--input", "{input}", "--output", "{output}"],
+      fixed_arguments: ["--import", "tsx", NPM_FALLBACK_WORKER, "--input", "{input}", "--output", "{output}"],
       shell: false as const,
       allowed_input_formats: ["step"],
       output_format: "glb" as const,
@@ -496,95 +554,181 @@ function components(mappings: readonly VerifiableComponentMapping[], locale: "es
   return mapped;
 }
 
-async function main(): Promise<void> {
-  await mkdir(DATA, { recursive: true });
-  const expectedHeaderProfile = profile();
-  const existingProfileText = await readOptionalText(PROFILE_PATH);
-  const headerProfile = existingProfileText === null
-    ? expectedHeaderProfile
-    : parseMatchingRequestProfile(existingProfileText, expectedHeaderProfile);
-  if (existingProfileText === null) {
-    await writeFile(PROFILE_PATH, `${JSON.stringify(headerProfile, null, 2)}\n`, { flag: "wx" });
+function crc32(value: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of value) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
   }
-  const { manifest, review, authorization } = await approvedRecords(headerProfile);
-  const retrievalPolicies = new Map(
-    projectGroupedRetrievalPolicies(manifest, authorization, headerProfile).map((policy) => [policy.key, policy]),
-  );
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
-  const connection = openMigratedCatalogDatabase({ filename: DB, busyTimeoutMs: 5_000 });
-  const store = await LocalArtifactStore.create({ root: ARTIFACT_ROOT, webRoot: WEB_ROOT, sqlitePath: DB, maxArtifactBytes: MAX_CONVERTER_OUTPUT });
-  const operations = new OperationRepository(connection);
-  const recorder = new OperationalRecorder({ repository: operations, secrets: [] });
-  const lifecycle = new ArtifactLifecycleCoordinator({ store, connection, maxSweepBatch: 100 });
-  const guard = new BudgetGuard({ connection, recorder, now: () => new Date().toISOString(), nextId: randomUUID });
-  const preflights = new PreflightRepository(connection);
-  const budgets = new BudgetRepository(connection);
-  const artifacts = new ArtifactMetadataRepository(connection);
-  const sourcesRepository = new SourceRepository(connection);
-  const provenanceRepository = new ProvenanceRepository(connection);
-  let analysisVersionId = "";
+function offlineStepZip(payload: Uint8Array): Uint8Array {
+  const name = Buffer.from("preflight/board.step");
+  const local = Buffer.alloc(30 + name.length + payload.length);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc32(payload), 14);
+  local.writeUInt32LE(payload.length, 18); local.writeUInt32LE(payload.length, 22); local.writeUInt16LE(name.length, 26);
+  name.copy(local, 30); Buffer.from(payload).copy(local, 30 + name.length);
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(crc32(payload), 16); central.writeUInt32LE(payload.length, 20); central.writeUInt32LE(payload.length, 24);
+  central.writeUInt16LE(name.length, 28); name.copy(central, 46);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length, 12); end.writeUInt32LE(local.length, 16);
+  return Uint8Array.from(Buffer.concat([local, central, end]));
+}
+
+function minimalGlb(): Uint8Array {
+  const json = Buffer.from(JSON.stringify({ asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: "offline-preflight-root" }] }));
+  const paddedLength = Math.ceil(json.length / 4) * 4;
+  const result = Buffer.alloc(20 + paddedLength, 0x20);
+  result.writeUInt32LE(0x46546c67, 0); result.writeUInt32LE(2, 4); result.writeUInt32LE(result.length, 8);
+  result.writeUInt32LE(paddedLength, 12); result.writeUInt32LE(0x4e4f534a, 16); json.copy(result, 20);
+  return Uint8Array.from(result);
+}
+
+async function runOfflinePreflight(
+  manifest: PreflightManifest,
+  review: PreflightReview,
+  authorization: BudgetAuthorization,
+  headerProfile: PublicHtmlRequestHeaderProfile,
+  runtime: PythonOcpRuntime,
+): Promise<unknown> {
+  const temporaryRoot = await mkdtemp(resolve(tmpdir(), "btc-grouped-preflight-"));
+  const databasePath = resolve(temporaryRoot, "catalog.sqlite");
+  const artifactRoot = resolve(temporaryRoot, "artifacts");
+  const workRoot = resolve(temporaryRoot, "work");
+  const connection = openMigratedCatalogDatabase({ filename: databasePath, busyTimeoutMs: 5_000 });
   try {
-    const coordinator = new RealE2EPreflightCoordinator();
+    const projection = projectGroupedPythonConverter(manifest, runtime);
+    const command = buildPythonOcpConverterArguments({
+      launcherArguments: projection.launcherArguments,
+      converterScriptPath: PYTHON_CONVERTER,
+      inputPath: resolve(workRoot, "input.step"),
+      outputPath: resolve(workRoot, "candidate.glb"),
+      inputFormat: "step",
+      inputSha256: "0".repeat(64),
+    });
+    projectGroupedRetrievalPolicies(headerProfile);
+    const structuralTime = new Date(Math.max(
+      Date.parse(manifest.valid_from),
+      Date.parse(authorization.valid_from),
+      Date.parse(authorization.created_at) + 1,
+    )).toISOString();
+    const coordinator = new RealE2EPreflightCoordinator(() => structuralTime);
     const admitted = await coordinator.admit({
-      manifest, review, authorization,
+      manifest, review, authorization, requestedAt: structuralTime,
       context: {
         artifactRoots: [ROOT],
         identificationResult: { artifactId: manifest.identification_result.artifact_id, path: IDENTIFICATION, sha256: manifest.identification_result.sha256 },
         photographs: [{ artifactId: manifest.photographs[0]!.artifact_id, path: PHOTO, sha256: manifest.photographs[0]!.sha256 }],
         supportedIdentificationSchemaVersions: ["1.0"],
         sourceAdapters: [{ id: "official-publisher-raspberry-pi", version: "1.0.0", resourceKinds: RESOURCES.map((item) => item.kind) as never }],
-        requestHeaderProfiles: [headerProfile],
-        storage: manifest.storage,
+        requestHeaderProfiles: [headerProfile], storage: manifest.storage,
         converter: manifest.converter === undefined ? null : configuredConverterFromManifest(manifest.converter),
-        glbValidationLimits: manifest.glb_validation_limits,
-        isolation: manifest.isolation,
-        limits: manifest.limits,
+        glbValidationLimits: manifest.glb_validation_limits, isolation: manifest.isolation, limits: manifest.limits,
         deterministicPrerequisiteRecordId: manifest.deterministic_prerequisite_record_id,
       },
     });
-    const persistedManifest = preflights.getManifest(manifest.id, manifest.version);
-    if (persistedManifest === null) preflights.saveManifest(manifest);
-    else if (!sameJson(persistedManifest, manifest)) throw new Error("Persisted manifest differs from the exact reviewed manifest");
-    const persistedReview = preflights.getReview(review.id);
-    if (persistedReview === null) preflights.appendReview(review);
-    else if (!sameJson(persistedReview, review)) throw new Error("Persisted review differs from the exact approved review");
-    const persistedAuthorization = budgets.getAuthorization(authorization.id);
-    if (persistedAuthorization === null) budgets.saveAuthorization(authorization);
-    else if (!sameJson(persistedAuthorization, authorization)) throw new Error("Persisted authorization differs from the exact approved scope");
 
-    const initialAvailability = budgets.getAvailability(authorization.id, "USD");
-    const resultText = await readOptionalText(RESULT_PATH);
-    if (resultText !== null) {
-      const result = JSON.parse(resultText) as {
-        manifest_sha256?: unknown;
-        authorization_id?: unknown;
-        downloaded_artifacts?: Array<{ artifact_id?: unknown; sha256?: unknown }>;
-        glb?: { artifact_id?: unknown; sha256?: unknown };
-        catalog?: { entry_id?: unknown; version?: unknown };
-      };
-      if (result.manifest_sha256 !== manifest.manifest_sha256 || result.authorization_id !== authorization.id
-          || !Array.isArray(result.downloaded_artifacts) || result.downloaded_artifacts.length !== RESOURCES.length
-          || typeof result.glb?.artifact_id !== "string" || typeof result.glb.sha256 !== "string"
-          || typeof result.catalog?.entry_id !== "string" || typeof result.catalog.version !== "string") {
-        throw new Error("Existing grouped result is not bound to the exact manifest and authorization");
-      }
-      for (const item of [...result.downloaded_artifacts, result.glb]) {
-        if (typeof item.artifact_id !== "string" || typeof item.sha256 !== "string") throw new Error("Existing grouped result has invalid artifact metadata");
-        const artifact = await lifecycle.verifyActive(item.artifact_id);
-        if (artifact.sha256 !== item.sha256) throw new Error(`Existing result checksum mismatch for ${item.artifact_id}`);
-      }
-      const published = new CatalogRepository(connection).getEntry(result.catalog.entry_id);
-      if (published?.active_analysis_version_id !== result.catalog.version) {
-        throw new Error("Existing grouped result does not match the active immutable catalog publication");
-      }
-      process.stdout.write(`${canonicalJson(result)}\n`);
-      return;
-    }
-    if (initialAvailability.remainingAttempts === 0) {
-      throw new Error("Authorization has no attempts remaining and no checksum-verified completed result; obtain a new exact authorization");
-    }
+    new PreflightRepository(connection).saveManifest(manifest);
+    new PreflightRepository(connection).appendReview(review);
+    new BudgetRepository(connection).saveAuthorization(authorization);
+    const ingestion = new AnalysisIngestor(connection, {
+      rulesVersion: "task-19.6-offline-preflight/1.0",
+      nextId: (() => { let index = 0; return (kind: string) => `offline-${kind}-${++index}`; })() as never,
+    }).ingest(admitted.identificationResult);
+    const analysisVersionId = ingestion.analysis.analysis.id;
+    const sourceRepository = new SourceRepository(connection);
+    const projectedSources = RESOURCES.map((resource) => projectGroupedSourceCandidate({
+      candidate: { schema_version: "1.0", id: `offline-source-${resource.key}`, publisher: "Raspberry Pi Ltd", official: true, locator: resource.locator, resource_kind: resource.kind, publication_date: null, applicability: SCOPE, discovery_basis: ["Offline projection rehearsal"] },
+      analysisVersionId, createdAt: structuralTime,
+    }));
+    for (const projected of projectedSources) sourceRepository.save(projected.source);
 
-    const idSeed = manifest.manifest_sha256.slice(0, 16);
+    const step = extractStepEntries(offlineStepZip(Buffer.from("ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;")), {
+      maxArchiveBytes: 1_000_000, maxTotalBytes: 1_000_000,
+    })[0]!;
+    const store = await LocalArtifactStore.create({ root: artifactRoot, webRoot: WEB_ROOT, sqlitePath: databasePath, maxArtifactBytes: 1_000_000 });
+    const lifecycle = new ArtifactLifecycleCoordinator({ store, connection, maxSweepBatch: 10 });
+    const activated = await lifecycle.storeAndActivate({
+      schemaVersion: "1.0", artifactId: "offline-step-artifact", mediaType: "model/step", createdAt: structuralTime,
+      bytes: await stream(step.bytes), expectation: { maxBytes: 1_000_000, expectedSha256: step.sha256 },
+    });
+    const cadSource = projectedSources.find((source) => source.candidate.resource_kind === "cad")!.source;
+    const attempt = sourceRepository.appendAttempt({
+      schema_version: "1.0", id: "offline-step-selection-attempt", source_id: cadSource.id,
+      operation_id: "offline-step-selection", started_at: structuralTime, duration_ms: 0, result: "ok",
+      request_header_profile: null, failure: null, artifact_id: activated.artifact.id,
+    });
+    const provenance = new ProvenanceRepository(connection).save({
+      schema_version: "1.0", id: "offline-step-provenance", analysis_version_id: analysisVersionId, kind: "conversion",
+      source_ids: [cadSource.id], source_locators: [cadSource.locator], resource_attempt_ids: [attempt.id],
+      artifact_ids: [activated.artifact.id], artifact_checksums: [activated.artifact.sha256],
+      transformations: [{ id: "offline-step-selection", kind: "zip_member_selection", tool_id: "btc-safe-zip-extractor", tool_version: "1.0", parameters: { entry: step.name }, input_checksums: [], output_checksum: step.sha256, created_at: structuralTime }],
+      adapters: [{ id: "official-publisher-raspberry-pi", version: "1.0.0" }], created_at: structuralTime,
+    });
+    new ArtifactMetadataRepository(connection).addLink({ schema_version: "1.0", id: "offline-step-link", artifact_id: activated.artifact.id, analysis_version_id: analysisVersionId, role: "cad_input", provenance_id: provenance.id });
+
+    const glb = minimalGlb();
+    const glbArtifact = await lifecycle.storeAndActivate({
+      schemaVersion: "1.0", artifactId: "offline-glb-artifact", mediaType: "model/gltf-binary", createdAt: structuralTime,
+      bytes: await stream(glb), expectation: { maxBytes: 1_000_000, expectedSha256: sha256(glb) },
+    });
+    const validator = new GlbValidator({
+      id: "btc-glb-validator", version: "1.0", store, lifecycle,
+      limits: { maxBytes: 1_000_000, maxNodes: 10, maxMeshes: 10, maxMaterials: 10, maxBuffers: 10, maxBufferViews: 10, maxAccessors: 10, maxPrimitives: 10, maxTriangles: 100, maxTextures: 10, maxImages: 10, maxDimensionMm: 10_000 },
+      allowedExtensions: [], maxDiagnostics: 10, maxDiagnosticBytes: 1_000,
+    });
+    const validation = await validator.validate({ validationId: "offline-glb-validation", artifactId: glbArtifact.artifact.id, roots: { faces: {}, accessories: [] }, mappings: [], dimensions: null, provenance: { conversionProvenanceId: provenance.id, mappingManifestId: "offline", evidenceIds: [] } });
+    if (!validation.ok) throw new Error(`Offline GLB projection failed: ${validation.diagnostics.map((item) => item.code).join(",")}`);
+
+    const catalogs = new CatalogRepository(connection);
+    catalogs.createEntry({ schema_version: "1.0", id: "offline-catalog-entry", applicability: SCOPE, active_analysis_version_id: null, created_at: structuralTime });
+    catalogs.publish({ analysisVersionId, catalogEntryId: "offline-catalog-entry", expectedActiveAnalysisVersionId: null, expectedGeometryRecordId: null, publishedAt: structuralTime });
+    const now = Date.now();
+    const currentBlocker = now < Date.parse(authorization.valid_from) || now >= Date.parse(authorization.valid_until)
+      ? "authorization_outside_current_validity" : null;
+    return {
+      schema_version: "btc-grouped-offline-preflight/1.0",
+      status: currentBlocker === null ? "passed" : "blocked",
+      blocker: currentBlocker,
+      temporary_state_removed: true,
+      projected_resources: projectedSources.length,
+      repository_writes: ["manifest", "review", "authorization", "analysis", "sources", "attempt", "artifact", "provenance", "artifact_link", "validation", "publication"],
+      zip_member: { name: step.name, sha256: step.sha256 },
+      converter: { logical: `${projection.id}@${projection.version}`, engine: `${projection.executableId}@${projection.executableVersion}`, command_argument_count: command.length },
+      dns_started: false,
+      converter_started: false,
+      authorization_attempts_consumed: 0,
+    };
+  } finally {
+    connection.close();
+    await rm(temporaryRoot, { recursive: true, force: true });
+  }
+}
+
+async function main(): Promise<void> {
+  const pythonRuntime = await requirePythonOcpRuntime();
+  const headerProfile = profile();
+  const retrievalPolicies = new Map(
+    projectGroupedRetrievalPolicies(headerProfile).map((policy) => [policy.key, policy]),
+  );
+  const identificationResult = JSON.parse(await readFile(IDENTIFICATION, "utf8"));
+
+  const connection = openMigratedCatalogDatabase({ filename: DB, busyTimeoutMs: 5_000 });
+  const store = await LocalArtifactStore.create({ root: ARTIFACT_ROOT, webRoot: WEB_ROOT, sqlitePath: DB, maxArtifactBytes: MAX_CONVERTER_OUTPUT });
+  const operations = new OperationRepository(connection);
+  const recorder = new OperationalRecorder({ repository: operations, secrets: [] });
+  const lifecycle = new ArtifactLifecycleCoordinator({ store, connection, maxSweepBatch: 100 });
+  const guard = new DenyAllBudgetGuard();
+  const artifacts = new ArtifactMetadataRepository(connection);
+  const sourcesRepository = new SourceRepository(connection);
+  const provenanceRepository = new ProvenanceRepository(connection);
+  let analysisVersionId = "";
+  try {
+    const cycleConfigSha256 = sha256(canonicalJson(CYCLE_CONFIG));
+    const idSeed = cycleConfigSha256.slice(0, 16);
     const idCounts = new Map<string, number>();
     const nextIngestionId = (kind: string): string => {
       const count = (idCounts.get(kind) ?? 0) + 1;
@@ -597,7 +741,7 @@ async function main(): Promise<void> {
       const ingestion = new AnalysisIngestor(connection, {
         rulesVersion: "task-19.6-grouped-real-cycle/1.0",
         nextId: nextIngestionId as never,
-      }).ingest(admitted.identificationResult);
+      }).ingest(identificationResult);
       analysisVersionId = ingestion.analysis.analysis.id;
       if (analysisVersionId !== stableAnalysisVersionId) throw new Error("Stable grouped analysis identifier drifted");
     } else {
@@ -608,98 +752,161 @@ async function main(): Promise<void> {
       connection, budgetGuard: guard, artifactLifecycle: lifecycle, recorder,
       dnsResolver: new NodeDnsResolver(), transport: new NodeHttpsTransport(), clock: new SystemRetrievalClock(), nextId: randomUUID,
       publisherPolicies: [{ publisher: "Raspberry Pi Ltd", allowedHostnames: ["pip.raspberrypi.com", "pip-assets.raspberrypi.com"], allowedPorts: [443] }],
-      hardLimits: manifest.limits,
+      hardLimits: CYCLE_CONFIG.limits,
     });
     const now = new Date().toISOString();
     const sourceByKey = new Map<string, SourceRecord>();
     const resourceByKey = new Map<string, { source: SourceRecord; artifactId: string; attemptId: string; mediaType: string }>();
-    const queue = [...RESOURCES];
+    const resourceStatuses = new Map<string, GroupedResourceStatus>();
+    const queue = [RESOURCES[1], RESOURCES[0], ...RESOURCES.slice(2)];
     let downloaded = 0;
-    const priorLocalFailureCounts = new Map<string, number>();
+    const nextDownloadPlans = new Map<string, { operationId: string; retryNumber: number }>();
     const operationIdFor = (key: string): string => `task-19-6-download-${key}-${idSeed}`;
+    const requiredResource = (key: string): boolean => key === "cad_zip";
     const resumeDownload = async (resource: (typeof RESOURCES)[number]): Promise<boolean> => {
-      const operationId = operationIdFor(resource.key);
+      const operationBase = operationIdFor(resource.key);
       const rows = connection.prepare(
-        "SELECT id, source_id, result, artifact_id FROM resource_attempts WHERE operation_id = ? ORDER BY rowid",
-      ).all([operationId]);
+        "SELECT id, source_id, operation_id, result, failure_json, artifact_id FROM resource_attempts WHERE operation_id = ? OR operation_id LIKE ? ORDER BY rowid",
+      ).all([operationBase, `${operationBase}:retry:%`]);
       const successfulRows = rows.filter((row) => row.result === "ok");
-      if (successfulRows.length > 1) throw new Error(`Multiple successful persisted attempts exist for exact operation ${operationId}`);
-      const row = successfulRows[0];
-      if (row !== undefined) {
-        if (typeof row.id !== "string" || typeof row.artifact_id !== "string" || typeof row.source_id !== "string") {
-          throw new Error(`Successful operation ${operationId} lacks reusable artifact metadata`);
+      for (const row of [...successfulRows].reverse()) {
+        if (typeof row.id !== "string" || typeof row.operation_id !== "string"
+            || typeof row.artifact_id !== "string" || typeof row.source_id !== "string") {
+          throw new Error(`Successful operation ${operationBase} lacks reusable artifact metadata`);
         }
         const storedSource = sourcesRepository.getById(row.source_id);
         const metadata = artifacts.getById(row.artifact_id);
         if (storedSource === null || storedSource.locator !== resource.locator || metadata === null
             || metadata.media_type !== resource.media) {
-          throw new Error(`Persisted metadata for ${operationId} does not match the exact authorized resource`);
+          throw new Error(`Persisted metadata for ${operationBase} does not match the exact configured public resource`);
         }
-        if (metadata.state === "pending") await lifecycle.recover(metadata.id);
-        const verified = await lifecycle.verifyActive(metadata.id);
-        sourceByKey.set(resource.key, storedSource);
-        resourceByKey.set(resource.key, { source: storedSource, artifactId: verified.id, attemptId: row.id, mediaType: verified.media_type });
-        downloaded += verified.byte_size;
-        return true;
+        try {
+          if (metadata.state === "pending") await lifecycle.recover(metadata.id);
+          const verified = await lifecycle.verifyActive(metadata.id);
+          sourceByKey.set(resource.key, storedSource);
+          resourceByKey.set(resource.key, { source: storedSource, artifactId: verified.id, attemptId: row.id, mediaType: verified.media_type });
+          resourceStatuses.set(resource.key, {
+            key: resource.key,
+            required: requiredResource(resource.key),
+            status: "reused",
+            operationId: row.operation_id,
+            artifactId: verified.id,
+            failure: null,
+          });
+          downloaded += verified.byte_size;
+          return true;
+        } catch {
+          // Preserve the unusable successful attempt; the new valid retry receives a fresh family ID.
+        }
       }
-      const reserved = connection.prepare(
-        "SELECT id FROM attempt_reservations WHERE authorization_id = ? AND operation_id = ? AND state <> 'rejected'",
-      ).get([authorization.id, `${operationId}:hop:0`]);
-      if (reserved !== undefined) {
-        const partialArtifact = artifacts.getById(`artifact-${resource.key}-${idSeed}`);
-        if (partialArtifact !== null) await lifecycle.recover(partialArtifact.id).catch(() => undefined);
-        throw new Error(`Reservation for ${operationId} was already consumed without complete attempt metadata; refusing duplicate external access`);
-      }
-      if (rows.some((failedRow) => !["blocked_security", "authorization_rejected"].includes(String(failedRow.result))
-          || failedRow.artifact_id !== null)) {
-        throw new Error(`Exact operation ${operationId} has a non-retriable persisted failure`);
-      }
-      priorLocalFailureCounts.set(resource.key, rows.length);
-      if (budgets.getAvailability(authorization.id, "USD").remainingAttempts < 1) {
-        throw new Error(`No authorized attempt remains for unfinished operation ${operationId}`);
-      }
+      const plan = planOperationFamily({
+        baseOperationId: operationBase,
+        attempts: rows.flatMap((failedRow) => typeof failedRow.operation_id === "string" ? [{
+          operationId: failedRow.operation_id,
+          result: typeof failedRow.result === "string" ? failedRow.result : "failed",
+          reusableArtifact: false,
+        }] : []),
+        occupiedOperationIds: rows.flatMap((row) => typeof row.operation_id === "string" ? [row.operation_id] : []),
+        remainingAttempts: CYCLE_CONFIG.limits.network_attempts,
+      });
+      if (plan.action !== "attempt") throw new Error(`Reusable operation ${plan.operationId} was not checksum-verified`);
+      nextDownloadPlans.set(resource.key, { operationId: plan.operationId, retryNumber: plan.retryNumber });
       return false;
     };
     const worker = async (): Promise<void> => {
       while (queue.length > 0) {
         const resource = queue.shift();
         if (resource === undefined) return;
-        if (await resumeDownload(resource)) continue;
-        const operationId = operationIdFor(resource.key);
-        const id = `source-${resource.key}-${idSeed}`;
-        const candidate: SourceCandidate = { schema_version: "1.0", id, publisher: "Raspberry Pi Ltd", official: true, locator: resource.locator, resource_kind: resource.kind, publication_date: null, applicability: SCOPE, discovery_basis: ["Exact official resource explicitly authorized by project owner"] };
-        const projected = projectGroupedSourceCandidate({ candidate, analysisVersionId, createdAt: now });
-        const storedSource = sourcesRepository.save(projected.source);
-        sourceByKey.set(resource.key, storedSource);
-        const retrievalPolicy = retrievalPolicies.get(resource.key);
-        if (retrievalPolicy === undefined || retrievalPolicy.expectedMediaType !== resource.media) {
-          throw new Error(`No exact reviewed retrieval policy exists for ${resource.locator}`);
+        try {
+          if (await resumeDownload(resource)) continue;
+          const plan = nextDownloadPlans.get(resource.key);
+          if (plan === undefined) throw new Error(`Resume planning omitted ${resource.key}`);
+          const retrySuffix = plan.retryNumber === 0 ? "" : `-retry-${plan.retryNumber}`;
+          const id = `source-${resource.key}-${idSeed}`;
+          const candidate: SourceCandidate = { schema_version: "1.0", id, publisher: "Raspberry Pi Ltd", official: true, locator: resource.locator, resource_kind: resource.kind, publication_date: null, applicability: SCOPE, discovery_basis: ["Exact official public HTTPS resource from versioned cycle configuration"] };
+          const existingSource = sourcesRepository.getById(id);
+          const projected = projectGroupedSourceCandidate({
+            candidate,
+            analysisVersionId,
+            createdAt: existingSource?.created_at ?? now,
+          });
+          const storedSource = existingSource === null ? sourcesRepository.save(projected.source) : existingSource;
+          if (!sameJson({ ...storedSource, accessed_at: null, retrieval_result: null }, projected.source)) {
+            throw new Error(`Persisted source ${projected.source.id} collides with a different profile, analysis, or locator`);
+          }
+          sourceByKey.set(resource.key, storedSource);
+          const retrievalPolicy = retrievalPolicies.get(resource.key);
+          if (retrievalPolicy === undefined || retrievalPolicy.expectedMediaType !== resource.media) {
+            throw new Error(`No exact reviewed retrieval policy exists for ${resource.locator}`);
+          }
+          const result = await retriever.retrieve({
+            source: storedSource,
+            adapterLocator: bindAdapterProducedResourceLocator({ candidate: projected.candidate, source: storedSource, adapterId: "official-publisher-raspberry-pi", adapterVersion: "1.0.0" }),
+            requestHeaderProfile: retrievalPolicy.requestHeaderProfile,
+            publicOperation: {
+              mode: "public_https",
+              limits: CYCLE_CONFIG.limits,
+              format: retrievalPolicy.expectedMediaType,
+              requestHeaderProfile: retrievalPolicy.policyRequestHeaderProfile,
+            },
+            operationKind: "resource_retrieval",
+            operationId: plan.operationId,
+            correlationId: "task-19-6-grouped-cad-cycle",
+            analysisVersionId,
+            attemptId: `attempt-download-${resource.key}-${idSeed}${retrySuffix}`,
+            artifactId: `artifact-${resource.key}-${idSeed}${retrySuffix}`,
+            provenanceId: `provenance-download-${resource.key}-${idSeed}${retrySuffix}`,
+            artifactLinkId: `artifact-link-${resource.key}-${idSeed}${retrySuffix}`,
+            acceptedMediaTypes: retrievalPolicy.acceptedMediaTypes,
+          }, new AbortController().signal);
+          if (!result.ok) {
+            resourceStatuses.set(resource.key, {
+              key: resource.key,
+              required: requiredResource(resource.key),
+              status: "failed",
+              operationId: plan.operationId,
+              artifactId: null,
+              failure: {
+                category: result.attempt.failure?.category ?? result.attempt.result,
+                code: result.attempt.failure?.code ?? null,
+                message: result.attempt.failure?.message ?? result.attempt.result,
+              },
+            });
+            continue;
+          }
+          downloaded += result.artifact.byte_size;
+          if (downloaded > MAX_DOWNLOAD_TOTAL) throw new Error("Grouped downloads exceed the approved 100 MB total");
+          resourceByKey.set(resource.key, { source: result.source, artifactId: result.artifact.id, attemptId: result.attempt.id, mediaType: result.mediaType });
+          resourceStatuses.set(resource.key, {
+            key: resource.key,
+            required: requiredResource(resource.key),
+            status: "downloaded",
+            operationId: plan.operationId,
+            artifactId: result.artifact.id,
+            failure: null,
+          });
+        } catch (error) {
+          resourceStatuses.set(resource.key, {
+            key: resource.key,
+            required: requiredResource(resource.key),
+            status: "failed",
+            operationId: nextDownloadPlans.get(resource.key)?.operationId ?? null,
+            artifactId: null,
+            failure: {
+              category: "cycle_stage_failure",
+              code: error instanceof Error ? error.name : null,
+              message: error instanceof Error ? error.message : "Unknown resource failure",
+            },
+          });
         }
-        const result = await retriever.retrieve({
-          source: storedSource,
-          adapterLocator: bindAdapterProducedResourceLocator({ candidate: projected.candidate, source: storedSource, adapterId: "official-publisher-raspberry-pi", adapterVersion: "1.0.0" }),
-          requestHeaderProfile: retrievalPolicy.requestHeaderProfile,
-          authorization: { authorizationId: authorization.id, conservativeAmount: 0, currencyOrCredit: "USD", isolation: manifest.isolation, limits: manifest.limits, format: retrievalPolicy.expectedMediaType, requestHeaderProfile: retrievalPolicy.authorizationRequestHeaderProfile },
-          operationKind: "resource_retrieval",
-          operationId,
-          correlationId: "task-19-6-grouped-cad-cycle",
-          analysisVersionId,
-          attemptId: priorLocalFailureCounts.get(resource.key) === undefined
-            ? `attempt-download-${resource.key}-${idSeed}`
-            : `attempt-download-${resource.key}-${idSeed}-retry-${priorLocalFailureCounts.get(resource.key)}`,
-          artifactId: `artifact-${resource.key}-${idSeed}`,
-          provenanceId: `provenance-download-${resource.key}-${idSeed}`,
-          artifactLinkId: `artifact-link-${resource.key}-${idSeed}`,
-          acceptedMediaTypes: retrievalPolicy.acceptedMediaTypes,
-        }, new AbortController().signal);
-        if (!result.ok) throw new Error(`Official GET failed for ${resource.locator}: ${result.attempt.failure?.message ?? result.attempt.result}`);
-        downloaded += result.artifact.byte_size;
-        if (downloaded > MAX_DOWNLOAD_TOTAL) throw new Error("Grouped downloads exceed the approved 100 MB total");
-        resourceByKey.set(resource.key, { source: result.source, artifactId: result.artifact.id, attemptId: result.attempt.id, mediaType: result.mediaType });
       }
     };
     await Promise.all([worker(), worker()]);
     if (downloaded > MAX_DOWNLOAD_TOTAL) throw new Error("Grouped downloads exceed the approved 100 MB total");
+    const requiredDownloadFailure = [...resourceStatuses.values()].find((status) => status.required && status.status === "failed");
+    if (requiredDownloadFailure !== undefined) {
+      throw new Error(`Required official STEP resource failed: ${requiredDownloadFailure.failure?.message ?? requiredDownloadFailure.key}`);
+    }
 
     const artifactBytes = new Map<string, Uint8Array>();
     for (const [key, value] of resourceByKey) {
@@ -717,89 +924,169 @@ async function main(): Promise<void> {
       const artifactId = `artifact-step-${suffix}`;
       const provenanceId = `provenance-step-extract-${suffix}`;
       const linkId = `link-step-${suffix}`;
-      if (provenanceRepository.getById(provenanceId) === null) {
-        provenanceRepository.save({ schema_version: "1.0", id: provenanceId, analysis_version_id: analysisVersionId, kind: "conversion", source_ids: [cadSource.source.id], resource_attempt_ids: [cadSource.attemptId], artifact_ids: [cadSource.artifactId], artifact_checksums: [sha256(zip), step.sha256], transformations: [{ id: `transform-zip-extract-${suffix}`, kind: "extraction", tool_id: "btc-safe-zip-extractor", tool_version: "1.0", parameters: { entry: step.name, traversal_policy: "reject", crc: "required" }, input_artifact_ids: [cadSource.artifactId], output_artifact_ids: [artifactId], started_at: manifest.created_at, duration_ms: 0, result: "succeeded", warnings: [] }], adapters: [{ id: "official-publisher-raspberry-pi", version: "1.0.0" }], created_at: manifest.created_at });
-      }
       const link = { schema_version: "1.0" as const, id: linkId, analysis_version_id: analysisVersionId, role: "cad_input" as const, provenance_id: provenanceId };
-      const existingArtifact = artifacts.getById(artifactId);
-      const stored = existingArtifact === null
-        ? await lifecycle.storeAndActivate({ schemaVersion: "1.0", artifactId, mediaType: "model/step", createdAt: manifest.created_at, bytes: await stream(step.bytes), expectation: { maxBytes: MAX_CONVERTER_OUTPUT, expectedSha256: step.sha256 }, link })
-        : { artifact: (await lifecycle.recover(artifactId, link)).artifact };
+      const stored = await lifecycle.storeAndActivate({
+        schemaVersion: "1.0",
+        artifactId,
+        mediaType: "model/step",
+        createdAt: CYCLE_CONFIG.created_at,
+        bytes: await stream(step.bytes),
+        expectation: { maxBytes: MAX_CONVERTER_OUTPUT, expectedSha256: step.sha256 },
+        prepareActivation: (artifact, transaction) => {
+          const expectedProvenance = {
+            schema_version: "1.0" as const,
+            id: provenanceId,
+            analysis_version_id: analysisVersionId,
+            kind: "conversion" as const,
+            source_ids: [cadSource.source.id],
+            source_locators: [cadSource.source.locator],
+            resource_attempt_ids: [cadSource.attemptId],
+            artifact_ids: [cadSource.artifactId, artifact.id],
+            artifact_checksums: [sha256(zip), artifact.sha256],
+            transformations: [{
+              id: `transform-zip-extract-${suffix}`,
+              kind: "zip_member_selection",
+              tool_id: "btc-safe-zip-extractor",
+              tool_version: "1.0",
+              parameters: { entry: step.name, traversal_policy: "reject", crc: "required" },
+              input_checksums: [sha256(zip)],
+              output_checksum: artifact.sha256,
+              created_at: CYCLE_CONFIG.created_at,
+            }],
+            adapters: [{ id: "official-publisher-raspberry-pi", version: "1.0.0" }],
+            created_at: CYCLE_CONFIG.created_at,
+          };
+          const existingProvenance = provenanceRepository.getById(provenanceId, transaction);
+          if (existingProvenance === null) provenanceRepository.save(expectedProvenance, transaction);
+          else if (!sameJson(existingProvenance, expectedProvenance)) throw new Error(`Existing STEP extraction provenance differs for ${provenanceId}`);
+          return link;
+        },
+      });
       if (stored.artifact.state !== "active" || stored.artifact.sha256 !== step.sha256) {
         throw new Error(`Extracted STEP artifact ${artifactId} failed checksum-verified resume`);
       }
-      const attemptId = `attempt-step-extract-${suffix}`;
-      const existingAttempt = sourcesRepository.listAttempts(cadSource.source.id).find((attempt) => attempt.id === attemptId);
-      if (existingAttempt === undefined) {
-        sourcesRepository.appendAttempt({ schema_version: "1.0", id: attemptId, source_id: cadSource.source.id, operation_id: `operation-step-extract-${suffix}`, started_at: manifest.created_at, duration_ms: 0, result: "ok", request_header_profile: null, failure: null, artifact_id: stored.artifact.id });
-      } else if (existingAttempt.result !== "ok" || existingAttempt.artifact_id !== stored.artifact.id) {
-        throw new Error(`Existing STEP extraction metadata differs for ${attemptId}`);
+      const extractionOperationBase = `operation-step-extract-${suffix}`;
+      const extractionAttempts = sourcesRepository.listAttempts(cadSource.source.id).filter((attempt) =>
+        attempt.operation_id === extractionOperationBase || attempt.operation_id.startsWith(`${extractionOperationBase}:retry:`));
+      const reusableExtraction = [...extractionAttempts].reverse().find((attempt) =>
+        attempt.result === "ok" && attempt.artifact_id === stored.artifact.id);
+      let attemptId: string;
+      if (reusableExtraction !== undefined) {
+        attemptId = reusableExtraction.id;
+      } else {
+        const extractionPlan = planOperationFamily({
+          baseOperationId: extractionOperationBase,
+          attempts: extractionAttempts.map((attempt) => ({
+            operationId: attempt.operation_id,
+            result: attempt.result,
+            reusableArtifact: false,
+          })),
+          occupiedOperationIds: extractionAttempts.map((attempt) => attempt.operation_id),
+          remainingAttempts: CYCLE_CONFIG.limits.conversion_attempts,
+        });
+        if (extractionPlan.action !== "attempt") throw new Error("STEP extraction reuse was planned without a verified artifact");
+        const extractionRetrySuffix = extractionPlan.retryNumber === 0 ? "" : `-retry-${extractionPlan.retryNumber}`;
+        attemptId = `attempt-step-extract-${suffix}${extractionRetrySuffix}`;
+        sourcesRepository.appendAttempt({ schema_version: "1.0", id: attemptId, source_id: cadSource.source.id, operation_id: extractionPlan.operationId, started_at: new Date().toISOString(), duration_ms: 0, result: "ok", request_header_profile: null, failure: null, artifact_id: stored.artifact.id });
       }
       cadInputs.push({ artifactId: stored.artifact.id, sha256: stored.artifact.sha256, attemptId });
     }
 
-    const approvedConverter = manifest.converter;
-    if (approvedConverter === undefined) throw new Error("Reviewed manifest omits the approved CAD converter");
+    const runtimeConverter = projectGroupedPythonConverter(CYCLE_CONFIG, pythonRuntime);
     const converter = new IsolatedProcessCadConverter({
-      id: approvedConverter.id,
-      version: approvedConverter.version,
-      executableId: approvedConverter.executable_id,
-      executableVersion: approvedConverter.executable_version,
-      executablePath: approvedConverter.executable_path,
-      privateWorkingRoot: manifest.storage.private_working_root,
-      inputFormats: approvedConverter.allowed_input_formats.map((format) => ({ format, extension: format })),
+      id: runtimeConverter.id,
+      version: runtimeConverter.version,
+      executableId: runtimeConverter.executableId,
+      executableVersion: runtimeConverter.executableVersion,
+      executablePath: runtimeConverter.executablePath,
+      privateWorkingRoot: CYCLE_CONFIG.storage.private_working_root,
+      inputFormats: runtimeConverter.allowedInputFormats.map((format) => ({ format, extension: format })),
       parameterSets: [{ version: "1.0", rules: {} }],
       fixedEnvironment: {},
-      maxInputBytes: manifest.limits.converter_output_bytes,
-      buildArguments: ({ inputPath, outputPath }) => approvedConverter.fixed_arguments.map((argument) => {
-        if (argument === "{input}") return inputPath;
-        if (argument === "{output}") return outputPath;
-        return argument;
+      maxInputBytes: CYCLE_CONFIG.limits.converter_output_bytes,
+      buildArguments: ({ inputPath, outputPath, inputFormat, inputSha256 }) => buildPythonOcpConverterArguments({
+        launcherArguments: runtimeConverter.launcherArguments,
+        converterScriptPath: PYTHON_CONVERTER,
+        inputPath,
+        outputPath,
+        inputFormat,
+        inputSha256,
       }),
-      store, artifactLifecycle: lifecycle, connection, recorder, nextId: randomUUID, budgetGuard: guard,
-      externalOperation: { exactResource: CONVERTER_RESOURCE, conservativeAmount: 0, currencyOrCredit: "USD" },
+      store, artifactLifecycle: lifecycle, connection, recorder, nextId: randomUUID,
     });
     const conversionInput = cadInputs[0];
     if (conversionInput === undefined) throw new Error("Official CAD archive contains no resumable STEP input");
     const conversionOperationId = `task-19-6-cad-conversion-${idSeed}`;
-    let conversionArtifactId: string;
-    let conversionArtifactBytes: number;
-    let conversionProvenanceId: string;
-    const priorConversionReservation = connection.prepare(
-      "SELECT id FROM attempt_reservations WHERE authorization_id = ? AND operation_id = ? AND state <> 'rejected'",
-    ).get([authorization.id, conversionOperationId]);
-    if (priorConversionReservation !== undefined) {
-      const priorRecords = connection.prepare(
-        "SELECT metadata_json FROM operational_records WHERE analysis_version_id = ? AND kind = 'cad_conversion' AND result = 'succeeded' ORDER BY rowid",
-      ).all([analysisVersionId]);
-      if (priorRecords.length !== 1 || typeof priorRecords[0]?.metadata_json !== "string") {
-        throw new Error(`Conversion reservation ${conversionOperationId} is exhausted without one reusable successful result`);
+    let conversionArtifactId: string | null = null;
+    let conversionArtifactBytes: number | null = null;
+    let conversionProvenanceId: string | null = null;
+    const priorConversionRecords = connection.prepare(
+      "SELECT result, failure_json, metadata_json FROM operational_records WHERE analysis_version_id = ? AND kind = 'cad_conversion' ORDER BY rowid",
+    ).all([analysisVersionId]);
+    const exactConversionRecords = priorConversionRecords.filter((record) => {
+      if (typeof record.metadata_json !== "string") return false;
+      try {
+        const metadata = JSON.parse(record.metadata_json) as {
+          input_artifact_id?: unknown;
+          converter_id?: unknown;
+          converter_version?: unknown;
+        };
+        return metadata.input_artifact_id === conversionInput.artifactId
+          && metadata.converter_id === runtimeConverter.id
+          && metadata.converter_version === runtimeConverter.version;
+      } catch {
+        return false;
       }
-      const metadata = JSON.parse(priorRecords[0].metadata_json) as { output_artifact_id?: unknown };
-      if (typeof metadata.output_artifact_id !== "string") throw new Error("Persisted conversion result omits its output artifact");
-      const verified = await lifecycle.verifyActive(metadata.output_artifact_id);
-      conversionArtifactId = verified.id;
-      conversionArtifactBytes = verified.byte_size;
-      const provenanceRow = connection.prepare(
-        "SELECT provenance_id FROM artifact_links WHERE artifact_id = ? AND role = 'geometry_output' ORDER BY id LIMIT 1",
-      ).get([verified.id]);
-      if (provenanceRow === undefined || typeof provenanceRow.provenance_id !== "string") throw new Error("Persisted conversion output lacks provenance");
-      conversionProvenanceId = provenanceRow.provenance_id;
-    } else {
-      if (budgets.getAvailability(authorization.id, "USD").remainingAttempts < 1) {
-        throw new Error(`No authorized attempt remains for unfinished operation ${conversionOperationId}`);
+    });
+    const successfulConversionRecords = exactConversionRecords.filter((record) => record.result === "succeeded");
+    for (const record of [...successfulConversionRecords].reverse()) {
+      if (typeof record.metadata_json !== "string") continue;
+      const metadata = JSON.parse(record.metadata_json) as { output_artifact_id?: unknown };
+      if (typeof metadata.output_artifact_id !== "string") continue;
+      try {
+        const verified = await lifecycle.verifyActive(metadata.output_artifact_id);
+        const provenanceRow = connection.prepare(
+          "SELECT provenance_id FROM artifact_links WHERE artifact_id = ? AND role = 'geometry_output' ORDER BY id LIMIT 1",
+        ).get([verified.id]);
+        if (provenanceRow === undefined || typeof provenanceRow.provenance_id !== "string") continue;
+        conversionArtifactId = verified.id;
+        conversionArtifactBytes = verified.byte_size;
+        conversionProvenanceId = provenanceRow.provenance_id;
+        break;
+      } catch {
+        // Integrity/quarantine state is retained. A later valid attempt receives a new family ID below.
       }
+    }
+    if (conversionArtifactId === null || conversionArtifactBytes === null || conversionProvenanceId === null) {
+      const occupiedConversionIds = exactConversionRecords.map((_record, index) =>
+        index === 0 ? conversionOperationId : `${conversionOperationId}:retry:${index}`);
+      const conversionPlan = planOperationFamily({
+        baseOperationId: conversionOperationId,
+        attempts: occupiedConversionIds.map((operationId, index) => ({
+          operationId,
+          result: exactConversionRecords[index]?.result === "succeeded" ? "ok" : "failed",
+          reusableArtifact: false,
+        })),
+        occupiedOperationIds: occupiedConversionIds,
+        remainingAttempts: CYCLE_CONFIG.limits.conversion_attempts,
+      });
+      if (conversionPlan.action !== "attempt") throw new Error("Conversion reuse was planned without a checksum-verified artifact");
+      const conversionSuffix = conversionPlan.retryNumber === 0 ? "" : `-retry-${conversionPlan.retryNumber}`;
       const conversion = await converter.convert({
-        schemaVersion: "1.0", analysisVersionId, operationId: conversionOperationId, correlationId: "task-19-6-grouped-cad-cycle",
+        schemaVersion: "1.0", analysisVersionId, operationId: conversionPlan.operationId, correlationId: "task-19-6-grouped-cad-cycle",
         input: { artifactId: conversionInput.artifactId, sha256: conversionInput.sha256, format: "step" }, parameters: { version: "1.0", values: {} },
-        limits: { ...manifest.limits, converter_cpu_ms: manifest.limits.converter_cpu_ms!, converter_output_bytes: manifest.limits.converter_output_bytes! },
-        authorization: { authorizationId: authorization.id, isolation: manifest.isolation }, provenance: { sourceIds: [cadSource.source.id], resourceAttemptIds: [conversionInput.attemptId] },
-        outputArtifactId: `artifact-rpi5-real-glb-${idSeed}`, provenanceId: `provenance-cad-conversion-${idSeed}`, artifactLinkId: `link-cad-conversion-${idSeed}`,
+        limits: CYCLE_CONFIG.limits,
+        authorization: null,
+        provenance: { sourceIds: [cadSource.source.id], resourceAttemptIds: [conversionInput.attemptId] },
+        outputArtifactId: `artifact-rpi5-real-glb-${idSeed}${conversionSuffix}`, provenanceId: `provenance-cad-conversion-${idSeed}${conversionSuffix}`, artifactLinkId: `link-cad-conversion-${idSeed}${conversionSuffix}`,
       }, new AbortController().signal);
       if (!conversion.ok) throw new Error(`STEP to GLB conversion failed: ${conversion.message}`);
       conversionArtifactId = conversion.artifact.id;
       conversionArtifactBytes = conversion.artifact.byte_size;
-      conversionProvenanceId = `provenance-cad-conversion-${idSeed}`;
+      conversionProvenanceId = `provenance-cad-conversion-${idSeed}${conversionSuffix}`;
+    }
+    if (conversionArtifactId === null || conversionArtifactBytes === null || conversionProvenanceId === null) {
+      throw new Error("No checksum-verified conversion artifact is available");
     }
     const glbAggregate = connection.prepare("SELECT store_key FROM artifacts WHERE id = ?").get([conversionArtifactId]);
     if (glbAggregate === undefined || typeof glbAggregate.store_key !== "string") throw new Error("Converted GLB artifact is missing");
@@ -807,9 +1094,33 @@ async function main(): Promise<void> {
     const names = glbNodeNames(glbBytes);
     const rootNode = names[0] ?? null;
 
-    const productBrief = await pdfText(artifactBytes.get("product_brief")!);
-    const mechanical = await pdfText(artifactBytes.get("mechanical")!);
-    const rp1 = await pdfText(artifactBytes.get("rp1")!);
+    const optionalPdfText = async (key: "product_brief" | "mechanical" | "rp1"): Promise<string> => {
+      const payload = artifactBytes.get(key);
+      if (payload === undefined) return "";
+      try {
+        return await pdfText(payload);
+      } catch (error) {
+        const prior = resourceStatuses.get(key);
+        resourceStatuses.set(key, {
+          key,
+          required: false,
+          status: "failed",
+          operationId: prior?.operationId ?? null,
+          artifactId: prior?.artifactId ?? null,
+          failure: {
+            category: "invalid_content",
+            code: error instanceof Error ? error.name : null,
+            message: error instanceof Error ? error.message : "PDF text extraction failed",
+          },
+        });
+        return "";
+      }
+    };
+    const [productBrief, mechanical, rp1] = await Promise.all([
+      optionalPdfText("product_brief"),
+      optionalPdfText("mechanical"),
+      optionalPdfText("rp1"),
+    ]);
     const facts = normalizeDocumentedFacts({ productBrief, mechanical, rp1 });
     const mappings = mapVerifiableComponents(names, facts);
     const validator = new GlbValidator({
@@ -817,7 +1128,7 @@ async function main(): Promise<void> {
       limits: { maxBytes: MAX_CONVERTER_OUTPUT, maxNodes: 100_000, maxMeshes: 50_000, maxMaterials: 50_000, maxBuffers: 128, maxBufferViews: 200_000, maxAccessors: 200_000, maxPrimitives: 200_000, maxTriangles: 10_000_000, maxTextures: 4_096, maxImages: 4_096, maxDimensionMm: 10_000 },
       allowedExtensions: [], maxDiagnostics: 100, maxDiagnosticBytes: 1_000,
     });
-    const validation = await validator.validate({ validationId: `validation-glb-${idSeed}`, artifactId: conversionArtifactId, roots: { faces: {}, accessories: [] }, mappings: [], dimensions: null, provenance: { conversionProvenanceId, mappingManifestId: "task-19.6-partial-node-mapping-v1", evidenceIds: [] } });
+    const validation = await validator.validate({ validationId: `validation-glb-${idSeed}-${sha256(glbBytes).slice(0, 16)}`, artifactId: conversionArtifactId, roots: { faces: {}, accessories: [] }, mappings: [], dimensions: null, provenance: { conversionProvenanceId, mappingManifestId: "task-19.6-partial-node-mapping-v1", evidenceIds: [] } });
     if (!validation.ok) throw new Error(`GLB validation failed: ${validation.diagnostics.map((item) => item.code).join(", ")}`);
 
     const analysis = analyses.getById(analysisVersionId);
@@ -842,9 +1153,31 @@ async function main(): Promise<void> {
     const sourceByFact = new Map(facts.map((fact) => [fact.id, factSource(fact, sourceByKey)]));
     const snapshots = new CatalogPublicationSnapshotRepository(connection);
     const catalogs = new CatalogRepository(connection);
+    const coverage = groupedPublicationCoverage({
+      resources: RESOURCES.map((resource) => resourceStatuses.get(resource.key) ?? {
+        key: resource.key,
+        required: requiredResource(resource.key),
+        status: "failed" as const,
+        operationId: null,
+        artifactId: null,
+        failure: { category: "cycle_stage_failure", code: "status_missing", message: "Resource status was not collected" },
+      }),
+      stepExtracted: cadInputs.length > 0,
+      converted: true,
+      validated: validation.ok,
+      mappingsComplete: false,
+      cardsComplete: false,
+    });
+    if (!coverage.canPublish) throw new Error("Required official STEP path is incomplete; partial publication is not allowed");
+    const successfulOfficialGets = [...resourceStatuses.values()].filter((status) => status.status !== "failed").length;
     const gateReport = {
       classification: "unvalidated",
-      real_steps: { official_gets: RESOURCES.length, conversion: true, glb_validation: true, immutable_publication: true },
+      coverage: coverage.coverage,
+      unavailable_documents: coverage.unavailableResources,
+      unavailable_components: coverage.unavailableComponents,
+      unavailable_cards: coverage.unavailableCards,
+      resource_statuses: RESOURCES.map((resource) => resourceStatuses.get(resource.key)),
+      real_steps: { official_gets: successfulOfficialGets, conversion: true, glb_validation: true, immutable_publication: true },
       faces: { front: rootNode === null ? "unknown" : "available_from_official_cad", rear: "not_independently_evidence_mapped" },
       required_component: { id: unknownManifestComponent, official_evidence: false, selectable_mapping: false, bilingual_cards: true },
       blockers: ["Rear face is not independently mapped to a distinct validated root.", "The official documents do not verify the exact observed marking BROADCOM 2712ZPKFSB00C1T.", "No unique CAD node plus applicable official source verifies the required manifest component."],
@@ -869,26 +1202,33 @@ async function main(): Promise<void> {
         throw new Error(`Catalog ${catalogEntryId} already publishes a different immutable analysis version`);
       }
       connection.transaction("immediate", (transaction) => {
-        if (existingCatalog === null) catalogs.createEntry({ schema_version: "1.0", id: catalogEntryId, applicability: SCOPE, active_analysis_version_id: null, created_at: manifest.created_at }, transaction);
+        if (existingCatalog === null) catalogs.createEntry({ schema_version: "1.0", id: catalogEntryId, applicability: SCOPE, active_analysis_version_id: null, created_at: CYCLE_CONFIG.created_at }, transaction);
         catalogs.publish({ analysisVersionId, catalogEntryId, expectedActiveAnalysisVersionId: null, expectedGeometryRecordId: null, publishedAt: new Date().toISOString() }, transaction);
-        snapshots.save({ catalogEntryId, analysisVersionId, locale: "es", viewer: makeViewer("es"), gateReport, createdAt: new Date().toISOString() }, transaction);
-        snapshots.save({ catalogEntryId, analysisVersionId, locale: "en", viewer: makeViewer("en"), gateReport, createdAt: new Date().toISOString() }, transaction);
       });
+    }
+    for (const locale of ["es", "en"] as const) {
+      const viewer = makeViewer(locale);
+      const existingSnapshot = snapshots.get(catalogEntryId, analysisVersionId, locale);
+      if (existingSnapshot === null) {
+        snapshots.save({ catalogEntryId, analysisVersionId, locale, viewer, gateReport, createdAt: new Date().toISOString() });
+      } else if (!sameJson(existingSnapshot.viewer, viewer) || !sameJson(existingSnapshot.gateReport, gateReport)) {
+        throw new Error(`Published ${locale} snapshot differs from the resumable grouped projection`);
+      }
     }
 
     const result = {
       schema_version: "btc-grouped-cad-cycle-result/1.0",
-      manifest_sha256: manifest.manifest_sha256,
-      authorization_id: authorization.id,
-      package: { name: "opencascade-tools", version: "0.0.9", pdf_parser: "pdf-parse@2.4.5" },
+      cycle_config_sha256: cycleConfigSha256,
+      package: { name: "cadquery-ocp", version: PYTHON_OCP_PACKAGE_VERSION, converter: "btc-python-ocp-step-glb@1.0.0", npm_fallback: "opencascade-tools@0.0.9 (unused)", pdf_parser: "pdf-parse@2.4.5" },
       downloaded_artifacts: [...resourceByKey.entries()].map(([key, item]) => ({ key, locator: item.source.locator, artifact_id: item.artifactId, sha256: sha256(artifactBytes.get(key)!), bytes: artifactBytes.get(key)!.byteLength })),
+      resource_statuses: RESOURCES.map((resource) => resourceStatuses.get(resource.key)),
+      coverage,
       glb: { artifact_id: validation.activeArtifact.id, sha256: validation.activeArtifact.checksum, bytes: conversionArtifactBytes, validated: true, validator: `${validation.metadata.validatorId}@${validation.metadata.validatorVersion}`, node_count: validation.metadata.counts.nodes },
       catalog: { entry_id: catalogEntryId, version: analysisVersionId, url: `http://localhost:3000/catalog/${catalogEntryId}?version=${analysisVersionId}` },
       mapped_components: mappings.map((mapping) => ({ component_id: mapping.componentId, name: mapping.officialName, node: mapping.nodeName, cards: [`card-${mapping.componentId}-es`, `card-${mapping.componentId}-en`] })),
       partial_card: { component_id: unknownManifestComponent, cards: [`card-${unknownManifestComponent}-es`, `card-${unknownManifestComponent}-en`] },
       gate_report: gateReport,
     };
-    await writeImmutableJson(RESULT_PATH, result, "grouped cycle result");
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } finally {
     connection.close();

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import fc from "fast-check";
 import {
-  BudgetAuthorizationSchema,
-  PreflightManifestSchema,
   SourceRecordSchema,
   type SourceCandidate,
 } from "@btc/shared";
@@ -14,7 +10,17 @@ import {
   parseMatchingRequestProfile,
   projectGroupedRetrievalPolicies,
 } from "../scripts/catalog-grouped-real-cycle";
-import { extractStepEntries, mapVerifiableComponents, normalizeDocumentedFacts, projectGroupedSourceCandidate } from "../src/catalog/application/groupedRealCycleSupport";
+import {
+  buildPythonOcpConverterArguments,
+  extractStepEntries,
+  groupedPublicationCoverage,
+  mapVerifiableComponents,
+  normalizeDocumentedFacts,
+  planOperationFamily,
+  projectGroupedPythonConverter,
+  projectGroupedSourceCandidate,
+  PYTHON_OCP_PACKAGE_VERSION,
+} from "../src/catalog/application/groupedRealCycleSupport";
 
 function authorizedProfile() {
   const draft = {
@@ -76,34 +82,55 @@ describe("grouped real-cycle support", () => {
     expect(() => parseMatchingRequestProfile(JSON.stringify(mismatched), expected)).toThrow(/differs from the exact authorized/);
   });
 
-  it("projects exact HTML, ZIP, and PDF policies across all five reviewed resources", () => {
-    const root = resolve(import.meta.dirname, "../../..");
-    const data = resolve(root, "data/preflight/raspberry-pi-5");
-    const manifest = PreflightManifestSchema.parse(JSON.parse(readFileSync(
-      resolve(data, "task-19.6-grouped-cad-cycle.manifest.v1.json"), "utf8",
-    )));
-    const authorization = BudgetAuthorizationSchema.parse(JSON.parse(readFileSync(
-      resolve(data, "task-19.6-grouped-cad-cycle.authorization.v1.json"), "utf8",
-    )));
-
-    const policies = projectGroupedRetrievalPolicies(
-      manifest,
-      authorization,
-      authorizedProfile(),
-      GROUPED_RESOURCES,
-    );
+  it("projects exact public HTML, ZIP, and PDF policies from local configuration", () => {
+    const headerProfile = authorizedProfile();
+    const policies = projectGroupedRetrievalPolicies(headerProfile, GROUPED_RESOURCES);
 
     expect(policies.map((policy) => ({
       key: policy.key,
       expected: policy.expectedMediaType,
       accepted: policy.acceptedMediaTypes,
-      profile: policy.authorizationRequestHeaderProfile?.sha256 ?? null,
+      profile: policy.policyRequestHeaderProfile?.sha256 ?? null,
     }))).toEqual(GROUPED_RESOURCES.map((resource) => ({
       key: resource.key,
       expected: resource.media,
       accepted: [resource.media],
-      profile: authorization.request_header_profiles[0]!.sha256,
+      profile: headerProfile.profile_sha256,
     })));
+  });
+
+  it("projects the configured logical converter onto pinned Python OCP command arguments", () => {
+    const runtime = { executablePath: "C:/Python/python.exe", launcherArguments: [] as const, packageVersion: PYTHON_OCP_PACKAGE_VERSION };
+    const configuration = {
+      converter: {
+        id: "btc-opencascade-step-glb",
+        version: "1.0.0",
+        allowed_input_formats: ["step"],
+        output_format: "glb",
+      },
+    } as const;
+    const projection = projectGroupedPythonConverter(configuration, runtime);
+    const arguments_ = buildPythonOcpConverterArguments({
+      launcherArguments: projection.launcherArguments,
+      converterScriptPath: "C:/repo/convert-step.py",
+      inputPath: "C:/private/input.step",
+      outputPath: "C:/private/candidate.glb",
+      inputFormat: "step",
+      inputSha256: "a".repeat(64),
+    });
+
+    expect(projection).toMatchObject({
+      id: configuration.converter.id,
+      version: configuration.converter.version,
+      executableId: "cadquery-ocp",
+      executableVersion: "7.9.3.1.1",
+      outputFormat: "glb",
+    });
+    expect(arguments_).toEqual([
+      "C:/repo/convert-step.py", "--input", "C:/private/input.step", "--output", "C:/private/candidate.glb",
+      "--input-format", "step", "--expected-source-sha256", "a".repeat(64),
+      "--receipt", "C:/private/candidate.glb.receipt.json",
+    ]);
   });
 
   it("projects grouped discovery candidates into strict persisted sources without losing discovery evidence", () => {
@@ -154,6 +181,56 @@ describe("grouped real-cycle support", () => {
       { componentId: "component-rpi5-bcm2712", officialName: "BCM2712", nodeName: "IC BCM2712", factId: "bcm2712" },
       { componentId: "component-rpi5-rp1", officialName: "RP1", nodeName: "RP1", factId: "rp1" },
     ]);
+  });
+
+  it("allocates a new retry ID after a historical non-retriable failed attempt", () => {
+    const historical = {
+      operationId: "download-product-page",
+      result: "http_error",
+      reusableArtifact: false,
+      failure: { retryable: false },
+    };
+
+    expect(planOperationFamily({
+      baseOperationId: "download-product-page",
+      attempts: [historical],
+      occupiedOperationIds: [historical.operationId],
+      remainingAttempts: 2,
+    })).toEqual({
+      action: "attempt",
+      operationId: "download-product-page:retry:1",
+      retryNumber: 1,
+    });
+  });
+
+  it("allows partial publication when the product page fails but the STEP path succeeds", () => {
+    expect(groupedPublicationCoverage({
+      resources: [
+        { key: "product_page", required: false, status: "failed", operationId: "download-product-page", artifactId: null, failure: { category: "http_error", code: "403", message: "Forbidden" } },
+        { key: "cad_zip", required: true, status: "downloaded", operationId: "download-cad", artifactId: "artifact-cad", failure: null },
+        { key: "product_brief", required: false, status: "failed", operationId: null, artifactId: null, failure: { category: "timeout", code: null, message: "Timed out" } },
+      ],
+      stepExtracted: true,
+      converted: true,
+      validated: true,
+      mappingsComplete: false,
+      cardsComplete: false,
+    })).toEqual({
+      canPublish: true,
+      coverage: "partial",
+      unavailableResources: ["product_page", "product_brief"],
+      unavailableComponents: ["component-rpi5-broadcom-2712zpkfsb00c1t"],
+      unavailableCards: ["verified-required-component-card"],
+    });
+  });
+
+  it("reuses a successful exact artifact without planning a new reservation", () => {
+    expect(planOperationFamily({
+      baseOperationId: "download-cad",
+      attempts: [{ operationId: "download-cad:retry:2", result: "ok", reusableArtifact: true }],
+      occupiedOperationIds: ["download-cad", "download-cad:retry:1", "download-cad:retry:2"],
+      remainingAttempts: 0,
+    })).toEqual({ action: "reuse", operationId: "download-cad:retry:2", retryNumber: 2 });
   });
 
   it("rejects traversal paths for every generated STEP payload", () => {

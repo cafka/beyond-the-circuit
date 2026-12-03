@@ -112,11 +112,22 @@ export interface RetrievalAuthorization {
   readonly requestHeaderProfile: RequestHeaderProfileReference | null;
 }
 
+/** Direct policy for allow-listed public HTTPS resources. It carries safety limits, not approval state. */
+export interface PublicHttpsRetrievalPolicy {
+  readonly mode: "public_https";
+  readonly limits: PreflightOperationLimits;
+  readonly format: string | null;
+  readonly requestHeaderProfile: RequestHeaderProfileReference | null;
+}
+
 export interface RetrievalRequest {
   readonly source: SourceRecord;
   readonly adapterLocator: AdapterProducedResourceLocator;
   readonly requestHeaderProfile: PublicHtmlRequestHeaderProfile | null;
-  readonly authorization: RetrievalAuthorization;
+  /** Legacy budgeted path retained for paid/non-public operations. Exactly one admission mode is allowed. */
+  readonly authorization?: RetrievalAuthorization;
+  /** Direct public HTTPS path. It never invokes BudgetGuard. */
+  readonly publicOperation?: PublicHttpsRetrievalPolicy;
   readonly operationKind: "documentation_discovery" | "source_inspection" | "resource_retrieval";
   readonly operationId: string;
   readonly correlationId: string;

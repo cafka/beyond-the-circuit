@@ -48,6 +48,7 @@ export interface ConverterArgumentContext {
   readonly inputPath: string;
   readonly outputPath: string;
   readonly inputFormat: string;
+  readonly inputSha256: string;
   readonly parameters: Readonly<Record<string, CadConversionParameterValue>>;
 }
 
@@ -761,6 +762,7 @@ export class IsolatedProcessCadConverter extends ArtifactBackedCadConverter {
         inputPath,
         outputPath,
         inputFormat: request.input.format,
+        inputSha256: request.input.sha256,
         parameters: prepared.parameters,
       }));
       const invoke = async (): Promise<DirectProcessResult> => this.runner.run({
