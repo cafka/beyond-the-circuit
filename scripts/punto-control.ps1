@@ -4,6 +4,9 @@
 # Uso: powershell -File scripts\punto-control.ps1 [-Forzar] [-SinE2E]
 param([switch]$Forzar, [switch]$SinE2E)
 . "$PSScriptRoot\lib\comun.ps1"
+# Git escribe avisos (por ejemplo, de fin de línea) en stderr; no deben interrumpir el punto de control.
+# El resultado se decide por el código de salida de cada comando.
+$ErrorActionPreference = "Continue"
 
 $fallos = 0
 if ((Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $script:BtcRaiz ".git"))) {
