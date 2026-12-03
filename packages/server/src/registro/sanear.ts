@@ -1,65 +1,251 @@
 /**
- * Saneamiento de datos antes de escribir un registro.
- * - Elimina claves, credenciales y cabeceras de autenticación.
- * - Reemplaza datos binarios y cadenas Base64 largas por un marcador con su tamaño.
- * - Redacta patrones de claves de Google y tokens Bearer dentro de cualquier texto.
- * - Limita profundidad y longitud para que un registro nunca crezca sin control.
+ * Deterministic, bounded sanitization for persistence, logs, and API summaries.
+ * Unsupported values fail closed to a fixed marker; no user-defined serializer,
+ * accessor, or string coercion is invoked.
  */
 
-const CLAVES_PROHIBIDAS =
-  /^(api[_-]?key|apikey|key|x-goog-api-key|authorization|proxy-authorization|cookie|set-cookie|password|passwd|secret|client[_-]?secret|credentials?|access[_-]?token|refresh[_-]?token|id[_-]?token|bearer|gemini_api_key|google_api_key)$/i;
+const SENSITIVE_KEY_ALIASES = new Set([
+  "apikey",
+  "key",
+  "xgoogapikey",
+  "authorization",
+  "proxyauthorization",
+  "auth",
+  "authentication",
+  "cookie",
+  "setcookie",
+  "password",
+  "passwd",
+  "secret",
+  "clientsecret",
+  "credential",
+  "credentials",
+  "apicredential",
+  "apicredentials",
+  "authcredential",
+  "authcredentials",
+  "authenticationcredential",
+  "authenticationcredentials",
+  "clientcredential",
+  "clientcredentials",
+  "servicecredential",
+  "servicecredentials",
+  "usercredential",
+  "usercredentials",
+  "token",
+  "apitoken",
+  "apitokens",
+  "authtoken",
+  "authtokens",
+  "authenticationtoken",
+  "authenticationtokens",
+  "accesstoken",
+  "accesstokens",
+  "refreshtoken",
+  "refreshtokens",
+  "idtoken",
+  "idtokens",
+  "identitytoken",
+  "identitytokens",
+  "bearertoken",
+  "bearertokens",
+  "sessiontoken",
+  "sessiontokens",
+  "securitytoken",
+  "securitytokens",
+  "oauthtoken",
+  "oauthtokens",
+  "csrftoken",
+  "csrftokens",
+  "xsrftoken",
+  "xsrftokens",
+  "personalaccesstoken",
+  "personalaccesstokens",
+  "bearer",
+  "geminiapikey",
+  "googleapikey",
+]);
+const LOCAL_PATH_KEY = /(?:^|[_-])(?:local[_-]?path|file[_-]?path|filesystem[_-]?path|path|directory|working[_-]?directory|cwd|root|store[_-]?key|temp(?:orary)?[_-]?(?:dir|path))(?:$|[_-])/i;
 
-const PATRON_CLAVE_GOOGLE = /AIza[0-9A-Za-z_\-]{30,}/g;
-const PATRON_BEARER = /Bearer\s+[A-Za-z0-9._\-~+/=]+/gi;
-const PATRON_DATA_URL = /data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
-const PATRON_BASE64 = /^[A-Za-z0-9+/=\r\n]+$/;
+function canonicalSensitiveKey(name: string): string {
+  return name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+}
+
+function isSensitiveKey(name: string): boolean {
+  return SENSITIVE_KEY_ALIASES.has(canonicalSensitiveKey(name));
+}
+const SECRET_QUERY_KEY = /^(?:api[_-]?key|apikey|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|authorization|password|passwd|secret|signature|sig|credential|x[_-]?goog[_-]?api[_-]?key)$/i;
+
+const GOOGLE_KEY = /AIza[0-9A-Za-z_-]{30,}/g;
+const AUTHORIZATION_VALUE = /\b(?:Bearer|Basic|Digest|ApiKey)\s+[A-Za-z0-9._~+\/=:-]+/gi;
+const AUTHORIZATION_HEADER = /\b(?:proxy-)?authorization\s*[:=]\s*[^\r\n,;]+/gi;
+const DATA_URL = /data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+const BASE64 = /^[A-Za-z0-9+/=\r\n]+$/;
+const HTTP_URL = /https?:\/\/[^\s"'<>]+/gi;
+const SECRET_QUERY_VALUE = /([?&](?:api[_-]?key|apikey|key|token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|authorization|password|passwd|secret|signature|sig|credential|x[_-]?goog[_-]?api[_-]?key)=)[^&#\s"']*/gi;
+const WINDOWS_PATH = /(?:[A-Za-z]:\\|\\\\)[^\s"',;)\]}]*/g;
+const FILE_URL = /file:\/{2,3}[^\s"',;)\]}]*/gi;
+const POSIX_PATH = /(^|[\s"'=(])\/(?!\/)[^\s"',;)\]}]+/g;
+
+const REDACTED = "[redactado]";
+const REDACTED_SECRET = "[secreto redactado]";
+const REDACTED_PATH = "[ruta local redactada]";
+const UNSUPPORTED = "[valor no compatible omitido]";
+const MAX_DEPTH_DEFAULT = 8;
+const MAX_ARRAY_DEFAULT = 50;
+const MAX_OBJECT_DEFAULT = 50;
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
 
 export interface OpcionesSaneamiento {
-  /** Longitud máxima de cada cadena. */
+  /** Maximum UTF-16 length of each resulting string, including its truncation marker. */
   maxCadena: number;
-  /** Valores secretos adicionales que nunca deben aparecer (por ejemplo, la clave del entorno). */
+  /** Configured secret values that must never cross a boundary. */
   secretos?: readonly string[];
+  maxProfundidad?: number;
+  maxElementosArray?: number;
+  maxPropiedadesObjeto?: number;
 }
 
-function sanearCadena(s: string, o: OpcionesSaneamiento): string {
-  if (s.length >= 256 && PATRON_BASE64.test(s)) return `[base64 omitido: ${s.length} caracteres]`;
-  let t = s.replace(PATRON_DATA_URL, (m) => `[data URL omitida: ${m.length} caracteres]`);
-  t = t.replace(PATRON_CLAVE_GOOGLE, "[clave redactada]").replace(PATRON_BEARER, "Bearer [redactado]");
-  for (const secreto of o.secretos ?? []) {
-    if (secreto && secreto.length >= 8) t = t.split(secreto).join("[secreto redactado]");
-  }
-  if (t.length > o.maxCadena) t = `${t.slice(0, o.maxCadena)}… [truncado: ${t.length} caracteres]`;
-  return t;
+interface SanitizationContext {
+  readonly options: Required<Pick<OpcionesSaneamiento, "maxCadena" | "maxProfundidad" | "maxElementosArray" | "maxPropiedadesObjeto">>;
+  readonly secretVariants: readonly string[];
+  readonly ancestors: WeakSet<object>;
 }
 
-export function sanear(valor: unknown, o: OpcionesSaneamiento, profundidad = 0): unknown {
-  if (valor === null || valor === undefined) return valor ?? null;
-  if (typeof valor === "string") return sanearCadena(valor, o);
-  if (typeof valor === "number" || typeof valor === "boolean") return valor;
-  if (typeof valor === "bigint") return valor.toString();
-  if (valor instanceof Uint8Array || valor instanceof ArrayBuffer) {
-    return `[binario omitido: ${valor.byteLength} bytes]`;
+function boundedString(value: string, maximum: number): string {
+  if (maximum <= 0) return "";
+  if (value.length <= maximum) return value;
+  const marker = "… [truncado]";
+  if (maximum <= marker.length) return marker.slice(0, maximum);
+  return `${value.slice(0, maximum - marker.length)}${marker}`;
+}
+
+function secretVariants(secrets: readonly string[]): string[] {
+  const variants = new Set<string>();
+  for (const secret of secrets) {
+    if (secret.length === 0) continue;
+    variants.add(secret);
+    try {
+      variants.add(encodeURIComponent(secret));
+    } catch {
+      // The literal form is still protected.
+    }
   }
-  if (valor instanceof Date) return valor.toISOString();
-  if (valor instanceof Error) {
-    return sanear({ nombre: valor.name, mensaje: valor.message }, o, profundidad + 1);
+  return [...variants].filter(Boolean).sort((left, right) => right.length - left.length || compareText(left, right));
+}
+
+function sanitizeUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    url.username = "";
+    url.password = "";
+    url.hash = "";
+    const entries = [...url.searchParams.entries()]
+      .map(([key, value]) => [key, SECRET_QUERY_KEY.test(key) ? REDACTED : value] as const)
+      .sort(([leftKey, leftValue], [rightKey, rightValue]) => compareText(leftKey, rightKey) || compareText(leftValue, rightValue));
+    url.search = "";
+    for (const [key, value] of entries) url.searchParams.append(key, value);
+    return url.toString();
+  } catch {
+    return "[URL no válida omitida]";
   }
-  if (profundidad >= 8) return "[profundidad máxima]";
-  if (Array.isArray(valor)) {
-    const lista = valor.slice(0, 50).map((v) => sanear(v, o, profundidad + 1));
-    if (valor.length > 50) lista.push(`[${valor.length - 50} elementos omitidos]`);
-    return lista;
+}
+
+function sanitizeString(value: string, context: SanitizationContext): string {
+  if (value.length >= 256 && BASE64.test(value)) {
+    return boundedString(`[base64 omitido: ${value.length} caracteres]`, context.options.maxCadena);
   }
-  if (typeof valor === "object") {
-    const salida: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(valor as Record<string, unknown>)) {
-      if (CLAVES_PROHIBIDAS.test(k)) {
-        salida[k] = "[redactado]";
+  let sanitized = value.replace(DATA_URL, (match) => `[data URL omitida: ${match.length} caracteres]`);
+  sanitized = sanitized.replace(HTTP_URL, sanitizeUrl);
+  sanitized = sanitized.replace(SECRET_QUERY_VALUE, `$1${REDACTED}`);
+  sanitized = sanitized.replace(GOOGLE_KEY, "[clave redactada]");
+  sanitized = sanitized.replace(AUTHORIZATION_HEADER, `authorization: ${REDACTED}`);
+  sanitized = sanitized.replace(AUTHORIZATION_VALUE, REDACTED);
+  sanitized = sanitized.replace(FILE_URL, REDACTED_PATH).replace(WINDOWS_PATH, REDACTED_PATH);
+  sanitized = sanitized.replace(POSIX_PATH, (_match, prefix: string) => `${prefix}${REDACTED_PATH}`);
+  for (const secret of context.secretVariants) sanitized = sanitized.split(secret).join(REDACTED_SECRET);
+  return boundedString(sanitized, context.options.maxCadena);
+}
+
+function isPlainObject(value: object): value is Record<string, unknown> {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function sanitizeValue(value: unknown, context: SanitizationContext, depth: number): unknown {
+  if (value === null || value === undefined) return value ?? null;
+  if (typeof value === "string") return sanitizeString(value, context);
+  if (typeof value === "number") return Number.isFinite(value) ? value : UNSUPPORTED;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "bigint") return boundedString(value.toString(), context.options.maxCadena);
+  if (typeof value === "function" || typeof value === "symbol") return UNSUPPORTED;
+
+  if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+    return boundedString(`[binario omitido: ${value.byteLength} bytes]`, context.options.maxCadena);
+  }
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : UNSUPPORTED;
+  }
+  if (value instanceof URL) return sanitizeString(value.toString(), context);
+  if (value instanceof Error) {
+    return sanitizeValue({ mensaje: value.message, nombre: value.name }, context, depth + 1);
+  }
+  if (depth >= context.options.maxProfundidad) return "[profundidad máxima]";
+  if (typeof value !== "object" || !isPlainObject(value) && !Array.isArray(value)) return UNSUPPORTED;
+  if (context.ancestors.has(value)) return "[referencia circular omitida]";
+
+  context.ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const limit = context.options.maxElementosArray;
+      const result = value.slice(0, limit).map((item) => sanitizeValue(item, context, depth + 1));
+      if (value.length > limit) result.push(`[${value.length - limit} elementos omitidos]`);
+      return result;
+    }
+
+    const output: Record<string, unknown> = {};
+    const keys = Object.keys(value).sort(compareText);
+    const limitedKeys = keys.slice(0, context.options.maxPropiedadesObjeto);
+    for (const key of limitedKeys) {
+      const safeKey = boundedString(key, 100);
+      if (isSensitiveKey(key) || LOCAL_PATH_KEY.test(key)) {
+        output[safeKey] = REDACTED;
         continue;
       }
-      salida[k] = sanear(v, o, profundidad + 1);
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      output[safeKey] = descriptor !== undefined && "value" in descriptor
+        ? sanitizeValue(descriptor.value, context, depth + 1)
+        : UNSUPPORTED;
     }
-    return salida;
+    if (keys.length > limitedKeys.length) output.__propiedades_omitidas = keys.length - limitedKeys.length;
+    return output;
+  } finally {
+    context.ancestors.delete(value);
   }
-  return String(valor);
+}
+
+/** Sanitizes recursively with deterministic key ordering and fixed resource bounds. */
+export function sanear(valor: unknown, opciones: OpcionesSaneamiento): unknown {
+  if (!Number.isSafeInteger(opciones.maxCadena) || opciones.maxCadena < 1) {
+    throw new RangeError("maxCadena must be a positive safe integer");
+  }
+  const context: SanitizationContext = {
+    options: {
+      maxCadena: opciones.maxCadena,
+      maxProfundidad: opciones.maxProfundidad ?? MAX_DEPTH_DEFAULT,
+      maxElementosArray: opciones.maxElementosArray ?? MAX_ARRAY_DEFAULT,
+      maxPropiedadesObjeto: opciones.maxPropiedadesObjeto ?? MAX_OBJECT_DEFAULT,
+    },
+    secretVariants: secretVariants(opciones.secretos ?? []),
+    ancestors: new WeakSet<object>(),
+  };
+  return sanitizeValue(valor, context, 0);
+}
+
+/** Returns whether a field name must never retain its original value. */
+export function esCampoSensible(nombre: string): boolean {
+  return isSensitiveKey(nombre) || LOCAL_PATH_KEY.test(nombre);
 }

@@ -1,0 +1,270 @@
+{
+  "schema_version": "1.0",
+  "descriptor_version": "1.0.0",
+  "adapter": {
+    "id": "official-publisher-raspberry-pi",
+    "version": "1.0.0"
+  },
+  "publisher": {
+    "name": "Raspberry Pi Ltd",
+    "domains": [
+      "www.raspberrypi.com"
+    ]
+  },
+  "request_header_profile": {
+    "schema_version": "btc-request-header-profile/1.0",
+    "id": "raspberry-pi-public-html",
+    "version": "1.0.0",
+    "profile_sha256": "8e94ec4fea02218970a2a4bca8ad4a8e391643da96b489f9dc9c82235e50d91f",
+    "publisher": "Raspberry Pi Ltd",
+    "purpose": "public_html_discovery",
+    "approval": {
+      "status": "project_owner_approved",
+      "approved_for": "Raspberry Pi Ltd"
+    },
+    "headers": {
+      "user-agent": "BeyondTheCircuit/1.0 (educational electronics documentation client)",
+      "accept": "text/html, application/xhtml+xml;q=0.9",
+      "accept-language": "en-US,en;q=0.8",
+      "accept-encoding": "gzip, deflate, br"
+    }
+  },
+  "board_scopes": [
+    {
+      "id": "raspberry-pi-5",
+      "applicability": {
+        "manufacturer": "Raspberry Pi",
+        "family": "Raspberry Pi",
+        "commercial_model": "Raspberry Pi 5",
+        "physical_variant": null,
+        "sku": null,
+        "pcb_revision": null,
+        "software_identifier": null,
+        "valid_from": null,
+        "valid_to": null
+      },
+      "match_dimensions": [
+        "manufacturer",
+        "commercial_model"
+      ],
+      "resources": [
+        {
+          "id": "product-page",
+          "resource_kind": "product_page",
+          "locator": "https://www.raspberrypi.com/products/raspberry-pi-5/",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official-publisher fixture locator; availability not inspected"
+          ],
+          "inspection": {
+            "parser": "html-css/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "product-title",
+                "expression": "main h1",
+                "value_source": "text",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "board",
+                  "path": "identity.commercial_model",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "documentation-schematic-index",
+          "resource_kind": "schematic",
+          "locator": "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official documentation index locator; linked resource availability not inspected"
+          ],
+          "inspection": {
+            "parser": "artifact-metadata/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "schematic-index-media",
+                "expression": "artifact.media_type",
+                "value_source": "media_type",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "source",
+                  "path": "file.media_type",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "documentation-pinout-index",
+          "resource_kind": "pinout",
+          "locator": "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official documentation index locator; linked resource availability not inspected"
+          ],
+          "inspection": {
+            "parser": "artifact-metadata/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "pinout-index-media",
+                "expression": "artifact.media_type",
+                "value_source": "media_type",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "source",
+                  "path": "file.media_type",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "product-component-source",
+          "resource_kind": "bom",
+          "locator": "https://www.raspberrypi.com/products/raspberry-pi-5/",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official product locator for component-related discovery; BOM availability not asserted"
+          ],
+          "inspection": {
+            "parser": "artifact-metadata/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "component-source-media",
+                "expression": "artifact.media_type",
+                "value_source": "media_type",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "source",
+                  "path": "file.media_type",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "documentation-mechanical-index",
+          "resource_kind": "mechanical",
+          "locator": "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official documentation index locator; mechanical resource availability not asserted"
+          ],
+          "inspection": {
+            "parser": "artifact-metadata/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "mechanical-index-media",
+                "expression": "artifact.media_type",
+                "value_source": "media_type",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "source",
+                  "path": "file.media_type",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "documentation-cad-index",
+          "resource_kind": "cad",
+          "locator": "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official documentation index locator; CAD resource availability not asserted"
+          ],
+          "inspection": {
+            "parser": "artifact-metadata/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "cad-index-media",
+                "expression": "artifact.media_type",
+                "value_source": "media_type",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "source",
+                  "path": "file.media_type",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "product-image-source",
+          "resource_kind": "image",
+          "locator": "https://www.raspberrypi.com/products/raspberry-pi-5/",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official product locator for image discovery; image availability not asserted"
+          ],
+          "inspection": {
+            "parser": "artifact-metadata/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "image-source-media",
+                "expression": "artifact.media_type",
+                "value_source": "media_type",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "source",
+                  "path": "file.media_type",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "documentation-revision-index",
+          "resource_kind": "revision_note",
+          "locator": "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
+          "publication_date": null,
+          "discovery_basis": [
+            "versioned official documentation index locator; revision resource availability not asserted"
+          ],
+          "inspection": {
+            "parser": "artifact-metadata/1.0",
+            "accepted_media_types": ["text/html"],
+            "selectors": [
+              {
+                "id": "revision-index-media",
+                "expression": "artifact.media_type",
+                "value_source": "media_type",
+                "attribute": null,
+                "target": {
+                  "entity_ref": "source",
+                  "path": "file.media_type",
+                  "source_unit": null,
+                  "polarity": "supports"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

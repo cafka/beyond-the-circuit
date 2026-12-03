@@ -47,3 +47,9 @@ th, td { border: 1px solid #d5dbe1; padding: 0.3rem 0.4rem; text-align: left; }
   .app { padding: 0.6rem; }
   .acciones > * { flex: 1 1 100%; justify-content: center; }
 }
+.app-nav { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: center; }
+.catalog-route-form { display: grid; gap: 0.8rem; }
+.catalog-route-form label { display: grid; gap: 0.25rem; }
+.catalog-route-form input { width: 100%; font: inherit; padding: 0.5rem; border: 1px solid #8b96a3; border-radius: 0.3rem; }
+a:focus-visible, input:focus-visible { outline: 3px solid #f5a623; outline-offset: 2px; }
+code { overflow-wrap: anywhere; }

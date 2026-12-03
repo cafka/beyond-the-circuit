@@ -110,7 +110,10 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
           <h1>{t("app.titulo")}</h1>
           <p className="ayuda">{t("app.subtitulo")}</p>
         </div>
-        <LanguageSelector />
+        <nav className="app-nav" aria-label={t("app.catalogo")}>
+          <a href="/catalog">{t("app.catalogo")}</a>
+          <LanguageSelector />
+        </nav>
       </header>
 
       <main>

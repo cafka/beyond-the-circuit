@@ -1,2 +1,5 @@
-/** Fastify catalog routes are introduced by task 13. */
-export {};
+/** Fastify catalog route modules. */
+export * from "./artifactRoutes";
+export * from "./validationRoutes";
+export * from "./analysisRoutes";
+export * from "./catalogReadRoutes";

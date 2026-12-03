@@ -81,6 +81,16 @@ const isolation = {
   credential_policy: "backend-secrets-only-v1",
 };
 
+const discoveryLimits = {
+  network_attempts: 1,
+  conversion_attempts: 0,
+  concurrent_operations: 1,
+  redirects: 2,
+  response_bytes: 1_000_000,
+  decompressed_bytes: 2_000_000,
+  operation_timeout_ms: 10_000,
+};
+
 const limits = {
   network_attempts: 1,
   conversion_attempts: 0,
@@ -460,9 +470,11 @@ export const catalogContractFamiliesArbitrary: fc.Arbitrary<readonly ContractCas
     };
     const preflightManifest = {
       schema_version: V,
+      preflight_contract_version: "2.0" as const,
       id: id("preflight"),
       version: 1,
       manifest_sha256: SHA_A,
+      stage: "discovery_only" as const,
       state: "ready" as const,
       created_at: START,
       valid_from: START,
@@ -475,12 +487,20 @@ export const catalogContractFamiliesArbitrary: fc.Arbitrary<readonly ContractCas
         exact_locator: "https://example.invalid/board",
         source_adapter_id: "official-source",
         source_adapter_version: "1.0",
+        publisher: "Official Publisher",
+        official_only: true as const,
+        accepted_media_types: ["text/html"],
       }],
-      converter: null,
+      storage: {
+        catalog_database_path: "C:/btc/catalog/catalog.sqlite",
+        artifact_root: "C:/btc/catalog-artifacts",
+        private_working_root: "C:/btc/catalog-workspaces",
+      },
       isolation,
-      limits,
+      limits: discoveryLimits,
       operations: [{
         operation_kind: "resource_retrieval" as const,
+        method: "GET" as const,
         exact_resource: "https://example.invalid/board",
         required_attempts: 1,
         conservative_amount: amount,
@@ -490,7 +510,19 @@ export const catalogContractFamiliesArbitrary: fc.Arbitrary<readonly ContractCas
       required_attempt_count: 1,
       rate_basis_version: "rates-1",
       deterministic_prerequisite_record_id: id("validation-record"),
+      required_outcome_coverage: {
+        outcome: "resolve_exact_downstream_official_locators" as const,
+        acceptance_gate_eligible: false,
+        required_official_resource_kinds: ["cad"],
+        required_board_faces: [],
+        required_component_ids: [],
+        requires_official_component_evidence: false,
+        requires_selectable_component_mappings: false,
+        requires_educational_cards: false,
+        requires_immutable_catalog_publication: false,
+      },
       blocking_conditions: [],
+      known_downstream_blocking_conditions: [],
     };
     const preflightReview = {
       schema_version: V,
@@ -532,8 +564,8 @@ export const catalogContractFamiliesArbitrary: fc.Arbitrary<readonly ContractCas
       review: preflightReview,
       authorization,
       requested_at: MID,
-      decision: "admitted" as const,
-      blocker_codes: [],
+      decision: "rejected" as const,
+      blocker_codes: ["manifest_not_ready" as const],
     };
     const reservation = {
       schema_version: V,

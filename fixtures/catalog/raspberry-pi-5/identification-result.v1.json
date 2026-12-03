@@ -1,0 +1,260 @@
+{
+  "schema_version": "1.0",
+  "id": "fff03199-2bf0-4636-af38-b49c3b0e51c0",
+  "ronda": 1,
+  "rondas_maximas": 3,
+  "rondas_agotadas": false,
+  "idioma": "es",
+  "estado": "provisional",
+  "motivos_parciales": [],
+  "identidad": {
+    "fabricante": "Raspberry Pi",
+    "familia": "Raspberry Pi",
+    "modelo_comercial": "Raspberry Pi 5",
+    "variante_fisica": null,
+    "sku": null,
+    "revision_hardware": null
+  },
+  "candidatos": [
+    {
+      "id": "c1",
+      "atributos": {
+        "fabricante": "Raspberry Pi",
+        "familia": "Raspberry Pi",
+        "modelo_comercial": "Raspberry Pi 5",
+        "variante_fisica": null,
+        "sku": null,
+        "revision_hardware": null
+      },
+      "origen": "afirmada_por_modelo",
+      "fuentes": [
+        {
+          "valor": "Raspberry Pi 5",
+          "modelo": "gemini-3.5-flash-lite",
+          "imagen_id": "img1_a0f3a388",
+          "ronda": 1
+        },
+        {
+          "valor": "Raspberry Pi 5",
+          "modelo": "gemini-3.8-flash",
+          "imagen_id": "img1_a0f3a388",
+          "ronda": 1
+        }
+      ]
+    }
+  ],
+  "candidatos_descartados": [],
+  "observaciones": [
+    {
+      "imagen_id": "img1_a0f3a388",
+      "modelo": "gemini-3.5-flash-lite",
+      "ronda": 1,
+      "observacion": {
+        "schema_version": "1.0",
+        "presencia_de_placa": true,
+        "fabricante": "Raspberry Pi",
+        "familia": "Raspberry Pi",
+        "modelo_comercial": "Raspberry Pi 5",
+        "variante_fisica": null,
+        "sku": null,
+        "revision_hardware": null,
+        "accesorios_visibles": [],
+        "evidencia_visual": [
+          {
+            "rasgo": "Texto impreso Raspberry Pi 5",
+            "ubicacion": "centro superior de la placa"
+          },
+          {
+            "rasgo": "Logotipo de Raspberry Pi impreso",
+            "ubicacion": "lado izquierdo de la placa"
+          }
+        ],
+        "datos_dudosos": [],
+        "componentes_dudosos": [],
+        "contradicciones": [],
+        "advertencias_imagen": []
+      }
+    },
+    {
+      "imagen_id": "img1_a0f3a388",
+      "modelo": "gemini-3.8-flash",
+      "ronda": 1,
+      "observacion": {
+        "schema_version": "1.0",
+        "presencia_de_placa": true,
+        "fabricante": "Raspberry Pi",
+        "familia": "Raspberry Pi",
+        "modelo_comercial": "Raspberry Pi 5",
+        "variante_fisica": null,
+        "sku": null,
+        "revision_hardware": null,
+        "accesorios_visibles": [],
+        "evidencia_visual": [
+          {
+            "rasgo": "Texto serigrafiado 'Raspberry Pi 5'",
+            "ubicacion": "Centro superior de la PCB, debajo del conector GPIO"
+          },
+          {
+            "rasgo": "Logotipo de frambuesa característico de Raspberry Pi",
+            "ubicacion": "Zona media izquierda y sobre el chip RP1"
+          },
+          {
+            "rasgo": "Procesador BROADCOM 2712ZPKFSB00C1T",
+            "ubicacion": "Centro de la PCB con tapa metálica"
+          },
+          {
+            "rasgo": "Texto de copyright '(c) Raspberry Pi 2022'",
+            "ubicacion": "Borde derecho central, cerca de los conectores USB"
+          }
+        ],
+        "datos_dudosos": [
+          {
+            "atributo": "variante_fisica",
+            "descripcion": "La serigrafía 'MEMORY' muestra opciones de 1G, 2G, 4G, 8G con marcas discretas difíciles de distinguir con absoluta precisión en esta resolución."
+          }
+        ],
+        "componentes_dudosos": [],
+        "contradicciones": [],
+        "advertencias_imagen": []
+      }
+    }
+  ],
+  "evidencias": [
+    {
+      "rasgo": "Texto impreso Raspberry Pi 5",
+      "ubicacion": "centro superior de la placa",
+      "procedencias": [
+        {
+          "modelo": "gemini-3.5-flash-lite",
+          "imagen_id": "img1_a0f3a388"
+        }
+      ],
+      "origen": "afirmada_por_modelo"
+    },
+    {
+      "rasgo": "Logotipo de Raspberry Pi impreso",
+      "ubicacion": "lado izquierdo de la placa",
+      "procedencias": [
+        {
+          "modelo": "gemini-3.5-flash-lite",
+          "imagen_id": "img1_a0f3a388"
+        }
+      ],
+      "origen": "afirmada_por_modelo"
+    },
+    {
+      "rasgo": "Texto serigrafiado 'Raspberry Pi 5'",
+      "ubicacion": "Centro superior de la PCB, debajo del conector GPIO",
+      "procedencias": [
+        {
+          "modelo": "gemini-3.8-flash",
+          "imagen_id": "img1_a0f3a388"
+        }
+      ],
+      "origen": "afirmada_por_modelo"
+    },
+    {
+      "rasgo": "Logotipo de frambuesa característico de Raspberry Pi",
+      "ubicacion": "Zona media izquierda y sobre el chip RP1",
+      "procedencias": [
+        {
+          "modelo": "gemini-3.8-flash",
+          "imagen_id": "img1_a0f3a388"
+        }
+      ],
+      "origen": "afirmada_por_modelo"
+    },
+    {
+      "rasgo": "Procesador BROADCOM 2712ZPKFSB00C1T",
+      "ubicacion": "Centro de la PCB con tapa metálica",
+      "procedencias": [
+        {
+          "modelo": "gemini-3.8-flash",
+          "imagen_id": "img1_a0f3a388"
+        }
+      ],
+      "origen": "afirmada_por_modelo"
+    },
+    {
+      "rasgo": "Texto de copyright '(c) Raspberry Pi 2022'",
+      "ubicacion": "Borde derecho central, cerca de los conectores USB",
+      "procedencias": [
+        {
+          "modelo": "gemini-3.8-flash",
+          "imagen_id": "img1_a0f3a388"
+        }
+      ],
+      "origen": "afirmada_por_modelo"
+    }
+  ],
+  "accesorios": [],
+  "posible_cambio_de_placa": false,
+  "datos_pendientes": [
+    "variante_fisica",
+    "sku",
+    "revision_hardware"
+  ],
+  "hallazgos": [],
+  "contradicciones": [],
+  "arbitraje": null,
+  "advertencias_imagen": [],
+  "advertencias_validacion": [],
+  "evidencia_solicitada": {
+    "codigo": "zona_atributo",
+    "atributo": "variante_fisica"
+  },
+  "consultas": [
+    {
+      "modelo": "gemini-3.5-flash-lite",
+      "tipo": "identificacion",
+      "imagen_ids": [
+        "img1_a0f3a388"
+      ],
+      "ronda": 1,
+      "reintento": 0,
+      "inicio": "2026-12-02T23:37:19.089Z",
+      "duracion_ms": 4710,
+      "tokens_entrada": 1459,
+      "tokens_salida": 621,
+      "tokens_razonamiento": 399,
+      "finish_reason": "STOP",
+      "facturada": true,
+      "razonamiento_config": {
+        "tipo": "presupuesto",
+        "tokens": 1024
+      },
+      "salida_max": 1024,
+      "tokens_por_modalidad": null,
+      "costo_estimado_usd": 0.00692,
+      "costo_calculado_con_usage_usd": 0.0019902,
+      "costo_informado_usd": null,
+      "resultado": "ok"
+    },
+    {
+      "modelo": "gemini-3.8-flash",
+      "tipo": "identificacion",
+      "imagen_ids": [
+        "img1_a0f3a388"
+      ],
+      "ronda": 1,
+      "reintento": 0,
+      "inicio": "2026-12-02T23:37:19.106Z",
+      "duracion_ms": 12088,
+      "tokens_entrada": 1459,
+      "tokens_salida": 400,
+      "tokens_razonamiento": null,
+      "finish_reason": "STOP",
+      "facturada": true,
+      "razonamiento_config": {
+        "tipo": "presupuesto",
+        "tokens": 1024
+      },
+      "salida_max": 1024,
+      "tokens_por_modalidad": null,
+      "costo_estimado_usd": 0.01218,
+      "costo_calculado_con_usage_usd": 0.00259425,
+      "costo_informado_usd": null,
+      "resultado": "ok"
+    }
+  ]
+}

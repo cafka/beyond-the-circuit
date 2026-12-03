@@ -39,7 +39,7 @@ const ORIGINAL_IDENTIFICATION_PAYLOAD = {
   contradicciones: [{ id: "visual-conflict", estado: "pendiente" }],
   accesorios: [{ nombre: "cooler" }],
   consultas: [{ modelo: "model-a", resultado: "tiempo_agotado" }],
-} as const;
+};
 
 function analysisAggregate(id = "analysis-1"): AnalysisAggregate {
   return {

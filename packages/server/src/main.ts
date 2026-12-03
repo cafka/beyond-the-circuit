@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { crearApp } from "./app";
 import { arrancar, crearRegistro, type Modo } from "./arranque";
 import { cargarConfig } from "./config";
+import { catalogStartupConfigFromEnvironment, createCatalogRuntime } from "./catalog/startup";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const raiz = resolve(aqui, "../../..");
@@ -24,14 +25,29 @@ try {
   process.exit(1);
 }
 
-const app = await crearApp({
-  config: cfg,
-  orquestador: arranque.orquestador,
-  modo,
-  escenarios: arranque.escenarios,
-  webDist: resolve(raiz, "packages/web/dist"),
-  logger: true,
-});
+let app: Awaited<ReturnType<typeof crearApp>>;
+try {
+  const catalog = await createCatalogRuntime({
+    config: catalogStartupConfigFromEnvironment(raiz, resolve(raiz, "packages/web"), process.env),
+    adapters: { mode: "disabled" },
+    registro,
+  });
+  app = await crearApp({
+    config: cfg,
+    orquestador: arranque.orquestador,
+    modo,
+    escenarios: arranque.escenarios,
+    catalog,
+    webDist: resolve(raiz, "packages/web/dist"),
+    logger: true,
+  });
+} catch (e) {
+  const mensaje = e instanceof Error ? e.message : String(e);
+  registro.error("arranque_catalogo_fallido", { modo, mensaje });
+  arranque.cerrar();
+  console.error(mensaje);
+  process.exit(1);
+}
 
 let cerrando = false;
 for (const senal of ["SIGINT", "SIGTERM"] as const) {

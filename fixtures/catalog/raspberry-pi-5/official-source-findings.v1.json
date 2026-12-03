@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "source_id": "source-rpi5-product-page-v1",
+  "adapter": {
+    "id": "official-publisher-raspberry-pi",
+    "version": "1.0.0"
+  },
+  "artifact": {
+    "id": "artifact-rpi5-product-page-simulated-v1",
+    "sha256": "0ddd0f22e8a9a8ceff8455a4a3145628d1bbb6e5eb3cbcb24ebf204a9e19d209",
+    "byte_size": 346,
+    "media_type": "text/html"
+  },
+  "inspected_at": "2026-12-05T10:00:00.000Z",
+  "result": "ok",
+  "verification": "not_performed",
+  "unverified_findings": [
+    {
+      "id": "finding-rpi5-commercial-model-v1",
+      "entity_id": "board-rpi5",
+      "path": "identity.commercial_model",
+      "observed_value": "Raspberry Pi 5",
+      "source_unit": null,
+      "polarity": "supports",
+      "source_pointer": "main h1",
+      "applicability": {
+        "manufacturer": "Raspberry Pi",
+        "family": "Raspberry Pi",
+        "commercial_model": "Raspberry Pi 5",
+        "physical_variant": null,
+        "sku": null,
+        "pcb_revision": null,
+        "software_identifier": null,
+        "valid_from": null,
+        "valid_to": null
+      }
+    }
+  ],
+  "warnings": [
+    "Deterministic simulated parser output over local fixture bytes; not evidence of real retrieval or First_Acceptance_Gate eligibility."
+  ]
+}

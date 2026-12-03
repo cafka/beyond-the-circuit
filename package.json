@@ -12,6 +12,8 @@
   },
   "scripts": {
     "test": "npm run test --workspaces --if-present",
+    "test:catalog": "npm run test:catalog -w @btc/shared && npm run test:catalog -w @btc/server && npm run test:catalog -w @btc/web",
+    "e2e:catalog:real": "npm run e2e:catalog:real -w @btc/server --",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build -w @btc/web",
     "start": "npm run build && npm run start -w @btc/server",

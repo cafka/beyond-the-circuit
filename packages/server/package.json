@@ -8,6 +8,9 @@
   },
   "scripts": {
     "test": "vitest --run",
+    "test:catalog": "vitest --run --config vitest.catalog.config.ts",
+    "e2e:catalog:real": "tsx scripts/catalog-real-e2e.ts",
+    "e2e:catalog:grouped-cad": "tsx scripts/catalog-grouped-real-cycle.ts",
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
@@ -22,6 +25,8 @@
     "@google/genai": "^3.6.1",
     "fastify": "^5.12.8",
     "image-size": "^2.3.0",
+    "opencascade-tools": "0.0.9",
+    "pdf-parse": "2.4.5",
     "tsx": "^4.23.15"
   },
   "devDependencies": {

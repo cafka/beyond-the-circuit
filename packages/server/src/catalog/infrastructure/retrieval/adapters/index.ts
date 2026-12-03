@@ -1,2 +1,2 @@
-/** Publisher adapters are introduced by task 8.2. */
-export {};
+export * from "./officialHtmlLocatorDiscovery";
+export * from "./officialPublisherAdapter";

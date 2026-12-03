@@ -227,6 +227,13 @@ export class JobRepository {
     return row === undefined ? null : parseJob(row);
   }
 
+  getByAnalysisVersionId(analysisVersionId: string, transaction?: SqliteExecutorPort): ProcessingJob | null {
+    const row = (transaction ?? this.connection).prepare(
+      `${jobSelect()} WHERE analysis_version_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+    ).get([analysisVersionId]);
+    return row === undefined ? null : parseJob(row);
+  }
+
   acquireLease(input: JobLeaseInput, transaction?: SqliteExecutorPort): JobLeaseResult {
     assertNonEmpty(input.owner, "owner");
     assertTimestamp(input.now, "now");
@@ -515,6 +522,14 @@ export class OperationRepository {
     ).all([fingerprint]).map(parseOperation);
   }
 
+  listByAnalysisVersionId(analysisVersionId: string, transaction?: SqliteExecutorPort): OperationalRecord[] {
+    return (transaction ?? this.connection).prepare(
+      `SELECT id, analysis_version_id, kind, input_fingerprint, correlation_id, started_at,
+              duration_ms, result, warnings_json, failure_json, related_version_ids_json, metadata_json
+         FROM operational_records WHERE analysis_version_id = ? ORDER BY started_at, id`,
+    ).all([analysisVersionId]).map(parseOperation);
+  }
+
   private insert(record: OperationalRecord, executor: SqliteExecutorPort): void {
     executor.prepare(
       `INSERT INTO operational_records(
@@ -645,11 +660,20 @@ function assertAuthorizationNarrowsManifest(
   const operationKinds = new Set(manifest.operations.map((item) => item.operation_kind));
   const resources = new Set(manifest.operations.map((item) => item.exact_resource));
   const adapters = new Set(manifest.resources.map((item) => `${item.source_adapter_id}@${item.source_adapter_version}`));
+  const requestHeaderProfiles = new Set(manifest.resources.flatMap((item) => item.request_header_profile === undefined
+    ? []
+    : [`${item.request_header_profile.id}@${item.request_header_profile.version}:${item.request_header_profile.sha256}`]));
+  const authorizationHeaderProfiles = new Set((authorization.request_header_profiles ?? []).map((item) =>
+    `${item.id}@${item.version}:${item.sha256}`));
   const formats = new Set([
+    ...manifest.resources.flatMap((item) => item.accepted_media_types),
     ...(manifest.converter?.allowed_input_formats ?? []),
-    ...(manifest.converter === null ? [] : [manifest.converter.output_format]),
+    ...(manifest.converter === undefined ? [] : [manifest.converter.output_format]),
   ]);
-  const converter = manifest.converter === null ? null : `${manifest.converter.id}@${manifest.converter.version}`;
+  const publishers = new Set(manifest.resources.map((item) => item.publisher));
+  const converter = manifest.converter === undefined
+    ? null
+    : `${manifest.converter.id}@${manifest.converter.version}`;
   const totals = new Map(manifest.conservative_totals.map((item) => [item.currency_or_credit, item.amount] as const));
   const scopeBroadened = authorization.preflight_manifest_id !== manifest.id
     || authorization.preflight_manifest_version !== manifest.version
@@ -659,6 +683,10 @@ function assertAuthorizationNarrowsManifest(
     || authorization.operation_kinds.some((item) => !operationKinds.has(item))
     || authorization.exact_resources.some((item) => !resources.has(item))
     || authorization.adapter_ids_and_versions.some((item) => !adapters.has(item))
+    || authorizationHeaderProfiles.size !== requestHeaderProfiles.size
+    || [...authorizationHeaderProfiles].some((item) => !requestHeaderProfiles.has(item))
+    || (authorization.official_publishers ?? []).some((item) => !publishers.has(item))
+    || (authorization.official_only === true && manifest.resources.some((item) => !item.official_only))
     || authorization.allowed_formats.some((item) => !formats.has(item))
     || authorization.converter_id_and_version !== converter
     || authorization.max_attempts > manifest.required_attempt_count
@@ -680,6 +708,13 @@ export interface ReserveAttemptInput {
   readonly now: string;
 }
 
+export interface BudgetAvailability {
+  readonly authorization: BudgetAuthorization;
+  readonly usedAttempts: number;
+  readonly remainingAttempts: number;
+  readonly remainingAmount: number;
+}
+
 export class BudgetRepository {
   constructor(
     private readonly connection: SqliteConnectionPort,
@@ -689,13 +724,13 @@ export class BudgetRepository {
   saveAuthorization(input: BudgetAuthorization, transaction?: SqliteExecutorPort): BudgetAuthorization {
     const authorization = BudgetAuthorizationSchema.parse(input);
     return inTransaction(this.connection, transaction, (executor) => {
-      if (authorization.kind === "real_e2e") {
+      if (authorization.preflight_manifest_id !== null) {
         const manifest = this.preflights.getManifest(
-          authorization.preflight_manifest_id!, authorization.preflight_manifest_version!, executor,
+          authorization.preflight_manifest_id, authorization.preflight_manifest_version!, executor,
         );
         const review = this.preflights.getReview(authorization.reviewed_by_review_id!, executor);
         if (manifest === null || review === null || manifest.state !== "ready" || manifest.blocking_conditions.length > 0) {
-          throw new OperationalRepositoryError("authorization_mismatch", "Real E2E authorization requires a ready reviewed manifest");
+          throw new OperationalRepositoryError("authorization_mismatch", "Preflight-bound authorization requires a ready reviewed manifest");
         }
         assertAuthorizationNarrowsManifest(authorization, manifest, review);
       }
@@ -703,6 +738,9 @@ export class BudgetRepository {
         operation_kinds: authorization.operation_kinds,
         exact_resources: authorization.exact_resources,
         adapter_ids_and_versions: authorization.adapter_ids_and_versions,
+        request_header_profiles: authorization.request_header_profiles,
+        official_publishers: authorization.official_publishers,
+        official_only: authorization.official_only,
         converter_id_and_version: authorization.converter_id_and_version,
         allowed_formats: authorization.allowed_formats,
         isolation: authorization.isolation,
@@ -749,6 +787,51 @@ export class BudgetRepository {
     });
   }
 
+  getAvailability(
+    authorizationId: string,
+    currencyOrCredit: string,
+    transaction?: SqliteExecutorPort,
+  ): BudgetAvailability {
+    const executor = transaction ?? this.connection;
+    const authorization = this.getAuthorization(authorizationId, executor);
+    if (authorization === null) {
+      throw new OperationalRepositoryError("authorization_inactive", "No applicable authorization exists");
+    }
+    const maximum = authorization.max_amounts.find(
+      (item) => item.currency_or_credit === currencyOrCredit,
+    )?.amount;
+    if (maximum === undefined) {
+      throw new OperationalRepositoryError("authorization_mismatch", "Credit unit is not authorized");
+    }
+    const attemptsRow = executor.prepare(
+      "SELECT COUNT(*) AS count FROM attempt_reservations WHERE authorization_id = ? AND state <> 'rejected'",
+    ).get([authorizationId])!;
+    const latestRow = executor.prepare(
+      `SELECT remaining_amount FROM credit_records
+        WHERE authorization_id = ? AND currency_or_credit = ?
+        ORDER BY rowid DESC LIMIT 1`,
+    ).get([authorizationId, currencyOrCredit]);
+    const unledgeredRow = executor.prepare(
+      `SELECT COALESCE(SUM(reservation.reserved_amount), 0) AS amount
+         FROM attempt_reservations AS reservation
+         LEFT JOIN credit_records AS credit
+           ON credit.reservation_id = reservation.id AND credit.kind = 'reservation'
+        WHERE reservation.authorization_id = ?
+          AND reservation.currency_or_credit = ?
+          AND reservation.state <> 'rejected'
+          AND credit.id IS NULL`,
+    ).get([authorizationId, currencyOrCredit])!;
+    const usedAttempts = integer(attemptsRow, "count");
+    const ledgerRemaining = latestRow === undefined ? maximum : finiteNumber(latestRow, "remaining_amount");
+    const remainingAmount = ledgerRemaining - finiteNumber(unledgeredRow, "amount");
+    return {
+      authorization,
+      usedAttempts,
+      remainingAttempts: Math.max(0, authorization.max_attempts - usedAttempts),
+      remainingAmount: Math.max(0, remainingAmount),
+    };
+  }
+
   reserveAttempt(input: ReserveAttemptInput, transaction?: SqliteExecutorPort): AttemptReservation {
     const reservation = AttemptReservationSchema.parse(input.reservation);
     assertTimestamp(input.now, "now");
@@ -756,46 +839,55 @@ export class BudgetRepository {
       throw new OperationalRepositoryError("invalid_aggregate", "New attempts must be reserved before external work");
     }
     return inTransaction(this.connection, transaction, (executor) => {
-      const authorization = this.getAuthorization(reservation.authorization_id, executor);
-      if (authorization === null || authorization.state !== "active"
+      const availability = this.getAvailability(
+        reservation.authorization_id,
+        reservation.currency_or_credit,
+        executor,
+      );
+      const authorization = availability.authorization;
+      if (authorization.state !== "active"
         || Date.parse(input.now) < Date.parse(authorization.valid_from)
         || Date.parse(input.now) >= Date.parse(authorization.valid_until)) {
         throw new OperationalRepositoryError("authorization_inactive", "No active applicable authorization exists");
       }
+      const adapterMismatch = authorization.adapter_ids_and_versions.length === 0
+        ? reservation.adapter_id_and_version !== null
+        : reservation.adapter_id_and_version === null
+          || !authorization.adapter_ids_and_versions.includes(reservation.adapter_id_and_version);
+      const formatMismatch = authorization.allowed_formats.length === 0
+        ? reservation.format !== null
+        : reservation.format === null || !authorization.allowed_formats.includes(reservation.format);
+      const authorizedHeaderProfiles = authorization.request_header_profiles ?? [];
+      const headerProfileMismatch = authorizedHeaderProfiles.length === 0
+        ? reservation.request_header_profile != null
+        : reservation.request_header_profile == null || !authorizedHeaderProfiles.some((profile) =>
+          profile.id === reservation.request_header_profile?.id
+          && profile.version === reservation.request_header_profile.version
+          && profile.sha256 === reservation.request_header_profile.sha256);
       const scopeMismatch = !authorization.operation_kinds.includes(reservation.operation_kind)
         || !authorization.exact_resources.includes(reservation.exact_resource)
-        || (reservation.adapter_id_and_version !== null
-          && !authorization.adapter_ids_and_versions.includes(reservation.adapter_id_and_version))
+        || adapterMismatch
+        || headerProfileMismatch
         || reservation.converter_id_and_version !== authorization.converter_id_and_version
-        || (reservation.format !== null && !authorization.allowed_formats.includes(reservation.format));
+        || formatMismatch;
       if (scopeMismatch) {
         throw new OperationalRepositoryError("authorization_mismatch", "Attempt is outside the exact authorized scope");
       }
-      const usage = executor.prepare(
-        `SELECT COUNT(*) AS attempts,
-                COALESCE(SUM(CASE WHEN currency_or_credit = ? AND state <> 'rejected' THEN reserved_amount ELSE 0 END), 0) AS amount
-           FROM attempt_reservations WHERE authorization_id = ?`,
-      ).get([reservation.currency_or_credit, authorization.id])!;
-      const attempts = integer(usage, "attempts");
-      const amount = finiteNumber(usage, "amount");
-      const maximum = authorization.max_amounts.find(
-        (item) => item.currency_or_credit === reservation.currency_or_credit,
-      )?.amount;
-      if (reservation.attempt_number !== attempts + 1
-        || attempts + 1 > authorization.max_attempts
-        || maximum === undefined
-        || amount + reservation.reserved_amount > maximum + Number.EPSILON) {
+      if (reservation.attempt_number !== availability.usedAttempts + 1
+        || availability.remainingAttempts < 1
+        || reservation.reserved_amount > availability.remainingAmount + Number.EPSILON) {
         throw new OperationalRepositoryError("budget_exceeded", "Attempt count or conservative amount exceeds authorization");
       }
       executor.prepare(
         `INSERT INTO attempt_reservations(
            id, authorization_id, operation_id, operation_kind, exact_resource,
-           adapter_id_and_version, converter_id_and_version, format, reserved_amount,
+           adapter_id_and_version, request_header_profile_json, converter_id_and_version, format, reserved_amount,
            currency_or_credit, attempt_number, state, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run([
         reservation.id, reservation.authorization_id, reservation.operation_id,
         reservation.operation_kind, reservation.exact_resource, reservation.adapter_id_and_version,
+        reservation.request_header_profile == null ? null : jsonText(reservation.request_header_profile),
         reservation.converter_id_and_version, reservation.format, reservation.reserved_amount,
         reservation.currency_or_credit, reservation.attempt_number, reservation.state, reservation.created_at,
       ]);
@@ -806,7 +898,7 @@ export class BudgetRepository {
   getReservation(id: string, transaction?: SqliteExecutorPort): AttemptReservation | null {
     const row = (transaction ?? this.connection).prepare(
       `SELECT id, authorization_id, operation_id, operation_kind, exact_resource,
-              adapter_id_and_version, converter_id_and_version, format, reserved_amount,
+              adapter_id_and_version, request_header_profile_json, converter_id_and_version, format, reserved_amount,
               currency_or_credit, attempt_number, state, created_at
          FROM attempt_reservations WHERE id = ?`,
     ).get([id]);
@@ -818,6 +910,9 @@ export class BudgetRepository {
       operation_kind: requiredString(row, "operation_kind"),
       exact_resource: requiredString(row, "exact_resource"),
       adapter_id_and_version: nullableString(row, "adapter_id_and_version"),
+      ...(row.request_header_profile_json === null ? {} : {
+        request_header_profile: parseJson(row.request_header_profile_json, "request_header_profile_json"),
+      }),
       converter_id_and_version: nullableString(row, "converter_id_and_version"),
       format: nullableString(row, "format"),
       reserved_amount: finiteNumber(row, "reserved_amount"),
@@ -876,6 +971,20 @@ export class CreditRepository {
       if (record.reservation_id !== null && reservation === null) {
         throw new OperationalRepositoryError("aggregate_not_found", "Credit reservation was not found");
       }
+      if (record.reservation_id !== null) {
+        const existingRows = executor.prepare(
+          "SELECT kind FROM credit_records WHERE reservation_id = ? ORDER BY created_at, id",
+        ).all([record.reservation_id]);
+        const hasReservationCredit = existingRows.some((row) => row.kind === "reservation");
+        const hasFinalCredit = existingRows.some((row) => row.kind !== "reservation");
+        if ((record.kind === "reservation" && hasReservationCredit)
+          || (record.kind !== "reservation" && (!hasReservationCredit || hasFinalCredit))) {
+          throw new OperationalRepositoryError(
+            "invalid_aggregate",
+            "Each attempt requires exactly one reservation credit and at most one final settlement",
+          );
+        }
+      }
       const attemptsRow = executor.prepare(
         "SELECT COUNT(*) AS count FROM attempt_reservations WHERE authorization_id = ? AND state <> 'rejected'",
       ).get([record.authorization_id])!;
@@ -883,7 +992,7 @@ export class CreditRepository {
       const latestRow = executor.prepare(
         `SELECT * FROM credit_records
           WHERE authorization_id = ? AND currency_or_credit = ?
-          ORDER BY created_at DESC, id DESC LIMIT 1`,
+          ORDER BY rowid DESC LIMIT 1`,
       ).get([record.authorization_id, record.currency_or_credit]);
       const maximum = authorization.max_amounts.find(
         (item) => item.currency_or_credit === record.currency_or_credit,
@@ -918,13 +1027,30 @@ export class CreditRepository {
         record.provider_usage_cost, record.rate_basis_version, record.remaining_amount,
         record.remaining_attempts, record.operational_record_id, record.created_at,
       ]);
+      if (record.reservation_id !== null && record.kind !== "reservation") {
+        const state = record.kind === "settlement"
+          ? "settled"
+          : record.kind === "release"
+            ? "released"
+            : record.kind === "retention"
+              ? "retained"
+              : "rejected";
+        executor.prepare("UPDATE attempt_reservations SET state = ? WHERE id = ?")
+          .run([state, record.reservation_id]);
+      }
       return record;
     });
   }
 
+  listByReservation(reservationId: string, transaction?: SqliteExecutorPort): CreditRecord[] {
+    return (transaction ?? this.connection).prepare(
+      "SELECT * FROM credit_records WHERE reservation_id = ? ORDER BY rowid",
+    ).all([reservationId]).map(parseCredit);
+  }
+
   listByAuthorization(authorizationId: string, transaction?: SqliteExecutorPort): CreditRecord[] {
     return (transaction ?? this.connection).prepare(
-      "SELECT * FROM credit_records WHERE authorization_id = ? ORDER BY created_at, id",
+      "SELECT * FROM credit_records WHERE authorization_id = ? ORDER BY rowid",
     ).all([authorizationId]).map(parseCredit);
   }
 }
@@ -1006,7 +1132,7 @@ export class ValidationRepository {
         const cached = executor.prepare(
           `SELECT * FROM validation_records
             WHERE fingerprint = ? AND check_set_hash = ? AND result = 'passed'
-            ORDER BY created_at DESC, id DESC LIMIT 1`,
+            ORDER BY rowid DESC LIMIT 1`,
         ).get([input.fingerprint, input.checkSetHash]);
         if (cached !== undefined) return { status: "cached", record: parseValidation(cached) };
       }

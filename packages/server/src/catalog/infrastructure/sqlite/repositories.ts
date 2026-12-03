@@ -59,6 +59,13 @@ export interface AnalysisAggregate {
   readonly entities: readonly EntityRecord[];
 }
 
+export interface InitializeSuccessorAnalysisInput {
+  readonly predecessorId: string;
+  readonly successorId: string;
+  readonly identificationSnapshotId: string;
+  readonly entityIdsByPredecessorId: Readonly<Record<string, string>>;
+}
+
 export interface SourceAggregate {
   readonly source: SourceRecord;
   readonly attempts: readonly ResourceAttempt[];
@@ -79,6 +86,17 @@ export interface PersistedContradictionResolution {
 export interface ArtifactMetadataAggregate {
   readonly artifact: ArtifactRecord;
   readonly links: readonly ArtifactLink[];
+}
+
+export interface ArtifactInvalidationResult {
+  readonly artifact: ArtifactRecord;
+  readonly invalidatedGeometryRecordIds: readonly string[];
+}
+
+export interface ArtifactSweepClaim {
+  readonly disposition: "delete" | "preserve";
+  readonly artifactIds: readonly string[];
+  readonly reason: "untracked" | "stale_unlinked" | "linked" | "active" | "not_stale";
 }
 
 function requiredString(row: SqliteRow, column: string): string {
@@ -316,6 +334,75 @@ export class AnalysisRepository {
     });
   }
 
+  initializeSuccessor(
+    input: InitializeSuccessorAnalysisInput,
+    transaction?: SqliteExecutorPort,
+  ): AnalysisAggregate {
+    return inTransaction(this.connection, transaction, (executor) => {
+      const predecessor = this.requireById(input.predecessorId, executor);
+      const successorRow = executor.prepare(
+        `SELECT id, catalog_entry_id, predecessor_id, schema_version, rules_version,
+                status, created_at, published_at, supersede_reason
+           FROM analysis_versions WHERE id = ?`,
+      ).get([input.successorId]);
+      if (successorRow === undefined) {
+        throw new CoreRepositoryError("analysis_not_found", `Analysis ${input.successorId} was not found`);
+      }
+      const successor = parseAnalysis(successorRow, input.identificationSnapshotId);
+      if (successor.predecessor_id !== predecessor.analysis.id || successor.status !== "draft") {
+        throw new CoreRepositoryError(
+          "invalid_aggregate",
+          "Successor initialization requires its draft predecessor link",
+        );
+      }
+      if (this.getById(input.successorId, executor) !== null) {
+        throw new CoreRepositoryError("invalid_aggregate", "Successor analysis is already initialized");
+      }
+
+      const predecessorEntityIds = predecessor.entities.map((entity) => entity.id).sort();
+      const mappedEntityIds = Object.keys(input.entityIdsByPredecessorId).sort();
+      if (!sameSet(predecessorEntityIds, mappedEntityIds)
+          || Object.values(input.entityIdsByPredecessorId).some((id) => id.trim().length === 0)) {
+        throw new CoreRepositoryError(
+          "invalid_aggregate",
+          "Successor entity identifiers must map every predecessor entity exactly once",
+        );
+      }
+      unique(Object.values(input.entityIdsByPredecessorId), "Successor entity");
+
+      executor.prepare(
+        `INSERT INTO identification_inputs(
+           id, analysis_version_id, schema_version, identification_schema_version,
+           payload_json, payload_sha256, captured_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).run([
+        input.identificationSnapshotId,
+        successor.id,
+        successor.schema_version,
+        predecessor.identificationInput.identification_schema_version,
+        jsonText(predecessor.identificationInput.payload),
+        predecessor.identificationInput.payload_sha256,
+        predecessor.identificationInput.captured_at,
+      ]);
+
+      const insertEntity = executor.prepare(
+        `INSERT INTO entities(id, analysis_version_id, kind, parent_id, stable_key, label)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      );
+      for (const entity of predecessor.entities) {
+        insertEntity.run([
+          input.entityIdsByPredecessorId[entity.id],
+          successor.id,
+          entity.kind,
+          entity.parent_id === null ? null : input.entityIdsByPredecessorId[entity.parent_id],
+          entity.stable_key,
+          entity.label,
+        ]);
+      }
+      return this.requireById(successor.id, executor);
+    });
+  }
+
   getById(id: string, transaction?: SqliteExecutorPort): AnalysisAggregate | null {
     const executor = transaction ?? this.connection;
     const inputRow = executor.prepare(
@@ -376,6 +463,9 @@ function parseAttempt(row: SqliteRow): ResourceAttempt {
     started_at: requiredString(row, "started_at"),
     duration_ms: integer(row, "duration_ms"),
     result: requiredString(row, "result"),
+    ...(row.request_header_profile_json === null ? {} : {
+      request_header_profile: parseJson(row.request_header_profile_json, "request_header_profile_json"),
+    }),
     failure: row.failure_json === null ? null : parseJson(row.failure_json, "failure_json"),
     artifact_id: nullableString(row, "artifact_id"),
   });
@@ -423,8 +513,9 @@ export class SourceRepository {
       }
       executor.prepare(
         `INSERT INTO resource_attempts(
-           id, source_id, operation_id, started_at, duration_ms, result, failure_json, artifact_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+           id, source_id, operation_id, started_at, duration_ms, result,
+           request_header_profile_json, failure_json, artifact_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run([
         attempt.id,
         attempt.source_id,
@@ -432,10 +523,23 @@ export class SourceRepository {
         attempt.started_at,
         attempt.duration_ms,
         attempt.result,
+        attempt.request_header_profile == null ? null : jsonText(attempt.request_header_profile),
         attempt.failure === null ? null : jsonText(attempt.failure),
         attempt.artifact_id,
       ]);
       return this.requireAttempt(attempt.id, executor);
+    });
+  }
+
+  /** Appends the immutable attempt and updates the source's latest access summary atomically. */
+  recordAttempt(attemptInput: ResourceAttempt, transaction?: SqliteExecutorPort): ResourceAttempt {
+    const attempt = ResourceAttemptSchema.parse(attemptInput);
+    return inTransaction(this.connection, transaction, (executor) => {
+      const saved = this.appendAttempt(attempt, executor);
+      executor.prepare(
+        "UPDATE sources SET accessed_at = ?, retrieval_result = ? WHERE id = ?",
+      ).run([attempt.started_at, attempt.result, attempt.source_id]);
+      return saved;
     });
   }
 
@@ -477,7 +581,8 @@ export class SourceRepository {
     const executor = transaction ?? this.connection;
     return executor.prepare(
       `SELECT attempt.id, attempt.source_id, attempt.operation_id, attempt.started_at,
-              attempt.duration_ms, attempt.result, attempt.failure_json, attempt.artifact_id,
+              attempt.duration_ms, attempt.result, attempt.request_header_profile_json,
+              attempt.failure_json, attempt.artifact_id,
               analysis.schema_version
          FROM resource_attempts AS attempt
          JOIN sources AS source ON source.id = attempt.source_id
@@ -495,7 +600,8 @@ export class SourceRepository {
   private requireAttempt(id: string, executor: SqliteExecutorPort): ResourceAttempt {
     const row = executor.prepare(
       `SELECT attempt.id, attempt.source_id, attempt.operation_id, attempt.started_at,
-              attempt.duration_ms, attempt.result, attempt.failure_json, attempt.artifact_id,
+              attempt.duration_ms, attempt.result, attempt.request_header_profile_json,
+              attempt.failure_json, attempt.artifact_id,
               analysis.schema_version
          FROM resource_attempts AS attempt
          JOIN sources AS source ON source.id = attempt.source_id
@@ -643,6 +749,11 @@ export class ArtifactMetadataRepository {
   save(artifactInput: ArtifactRecord, transaction?: SqliteExecutorPort): ArtifactRecord {
     const artifact = ArtifactRecordSchema.parse(artifactInput);
     return inTransaction(this.connection, transaction, (executor) => {
+      const existing = this.getById(artifact.id, executor);
+      if (existing !== null) {
+        if (JSON.stringify(existing) === JSON.stringify(artifact)) return existing;
+        throw new CoreRepositoryError("invalid_aggregate", `Artifact ${artifact.id} already has different metadata`);
+      }
       executor.prepare(
         `INSERT INTO artifacts(
            id, sha256, byte_size, media_type, store_key, state, created_at, quarantine_reason
@@ -664,6 +775,11 @@ export class ArtifactMetadataRepository {
   addLink(linkInput: ArtifactLink, transaction?: SqliteExecutorPort): ArtifactLink {
     const link = ArtifactLinkSchema.parse(linkInput);
     return inTransaction(this.connection, transaction, (executor) => {
+      const existing = this.getLinkById(link.id, executor);
+      if (existing !== null) {
+        if (JSON.stringify(existing) === JSON.stringify(link)) return existing;
+        throw new CoreRepositoryError("invalid_aggregate", `Artifact link ${link.id} already has different metadata`);
+      }
       assertAnalysisMutable(executor, link.analysis_version_id);
       if (analysisSchemaVersion(executor, link.analysis_version_id) !== link.schema_version) {
         throw new CoreRepositoryError("invalid_aggregate", "Artifact link schema must match its analysis");
@@ -713,12 +829,47 @@ export class ArtifactMetadataRepository {
     return artifact === null ? null : { artifact, links: this.listLinks(id, executor) };
   }
 
+  listByAnalysis(
+    analysisVersionId: string,
+    transaction?: SqliteExecutorPort,
+  ): ArtifactMetadataAggregate[] {
+    const executor = transaction ?? this.connection;
+    return executor.prepare(
+      "SELECT DISTINCT artifact_id FROM artifact_links WHERE analysis_version_id = ? ORDER BY artifact_id",
+    ).all([analysisVersionId]).map((row) => {
+      const aggregate = this.getAggregate(requiredString(row, "artifact_id"), executor);
+      if (aggregate === null) {
+        throw new CoreRepositoryError("artifact_not_found", "Artifact link references missing metadata");
+      }
+      return aggregate;
+    });
+  }
+
   getActiveByChecksum(sha256: string, transaction?: SqliteExecutorPort): ArtifactRecord | null {
     const executor = transaction ?? this.connection;
     const row = executor.prepare(
       "SELECT id FROM artifacts WHERE sha256 = ? AND state = 'active'",
     ).get([sha256]);
     return row === undefined ? null : this.getById(requiredString(row, "id"), executor);
+  }
+
+  listByStoreKey(storeKey: string, transaction?: SqliteExecutorPort): ArtifactRecord[] {
+    const executor = transaction ?? this.connection;
+    return executor.prepare(
+      "SELECT id FROM artifacts WHERE store_key = ? ORDER BY id",
+    ).all([storeKey]).map((row) => this.requireById(requiredString(row, "id"), executor));
+  }
+
+  getLinkById(id: string, transaction?: SqliteExecutorPort): ArtifactLink | null {
+    const executor = transaction ?? this.connection;
+    const row = executor.prepare(
+      `SELECT link.id, link.artifact_id, link.analysis_version_id, link.role,
+              link.provenance_id, analysis.schema_version
+         FROM artifact_links AS link
+         JOIN analysis_versions AS analysis ON analysis.id = link.analysis_version_id
+        WHERE link.id = ?`,
+    ).get([id]);
+    return row === undefined ? null : parseArtifactLink(row);
   }
 
   listLinks(artifactId: string, transaction?: SqliteExecutorPort): ArtifactLink[] {
@@ -745,6 +896,84 @@ export class ArtifactMetadataRepository {
 
   markFailed(id: string, transaction?: SqliteExecutorPort): ArtifactRecord {
     return this.transition(id, "failed", null, transaction);
+  }
+
+  quarantineAndInvalidate(
+    id: string,
+    reason: string,
+    transaction?: SqliteExecutorPort,
+  ): ArtifactInvalidationResult {
+    return inTransaction(this.connection, transaction, (executor) => {
+      const artifact = this.quarantine(id, reason, executor);
+      const rows = executor.prepare(
+        `SELECT id FROM geometry_records
+          WHERE active_glb_artifact_id = ? AND status IN ('validated', 'active')
+          ORDER BY id`,
+      ).all([id]);
+      const invalidatedGeometryRecordIds = rows.map((row) => requiredString(row, "id"));
+      executor.prepare(
+        `UPDATE geometry_records SET status = 'excluded'
+          WHERE active_glb_artifact_id = ? AND status IN ('validated', 'active')`,
+      ).run([id]);
+      return { artifact, invalidatedGeometryRecordIds };
+    });
+  }
+
+  markFailedAndInvalidate(
+    id: string,
+    transaction?: SqliteExecutorPort,
+  ): ArtifactInvalidationResult {
+    return inTransaction(this.connection, transaction, (executor) => {
+      const artifact = this.markFailed(id, executor);
+      const rows = executor.prepare(
+        `SELECT id FROM geometry_records
+          WHERE active_glb_artifact_id = ? AND status IN ('validated', 'active')
+          ORDER BY id`,
+      ).all([id]);
+      const invalidatedGeometryRecordIds = rows.map((row) => requiredString(row, "id"));
+      executor.prepare(
+        `UPDATE geometry_records SET status = 'excluded'
+          WHERE active_glb_artifact_id = ? AND status IN ('validated', 'active')`,
+      ).run([id]);
+      return { artifact, invalidatedGeometryRecordIds };
+    });
+  }
+
+  claimStaleUnlinkedPending(
+    storeKey: string,
+    before: string,
+    transaction?: SqliteExecutorPort,
+  ): ArtifactSweepClaim {
+    if (!Number.isFinite(Date.parse(before))) {
+      throw new CoreRepositoryError("invalid_aggregate", "Sweep cutoff must be a timestamp");
+    }
+    return inTransaction(this.connection, transaction, (executor) => {
+      const artifacts = this.listByStoreKey(storeKey, executor);
+      if (artifacts.length === 0) {
+        return { disposition: "delete", artifactIds: [], reason: "untracked" };
+      }
+      if (artifacts.some((artifact) => artifact.state === "active")) {
+        return { disposition: "preserve", artifactIds: artifacts.map((artifact) => artifact.id), reason: "active" };
+      }
+      const linked = executor.prepare(
+        `SELECT COUNT(*) AS count FROM artifact_links AS link
+          JOIN artifacts AS artifact ON artifact.id = link.artifact_id
+         WHERE artifact.store_key = ?`,
+      ).get([storeKey]);
+      if (Number(linked?.count ?? 0) > 0) {
+        return { disposition: "preserve", artifactIds: artifacts.map((artifact) => artifact.id), reason: "linked" };
+      }
+      const pending = artifacts.filter((artifact) => artifact.state === "pending");
+      if (pending.some((artifact) => Date.parse(artifact.created_at) >= Date.parse(before))) {
+        return { disposition: "preserve", artifactIds: artifacts.map((artifact) => artifact.id), reason: "not_stale" };
+      }
+      for (const artifact of pending) this.markFailed(artifact.id, executor);
+      return {
+        disposition: "delete",
+        artifactIds: artifacts.map((artifact) => artifact.id),
+        reason: "stale_unlinked",
+      };
+    });
   }
 
   private transition(
@@ -857,26 +1086,113 @@ export class EvidenceRepository {
       if (!(definition.entity_kinds as readonly string[]).includes(requiredString(entity, "kind"))) {
         throw new CoreRepositoryError("invalid_aggregate", "Attribute path is not valid for its entity kind");
       }
-      executor.prepare(
-        `INSERT INTO technical_attributes(
-           id, analysis_version_id, entity_id, path, value_json, value_type, unit, state,
-           quality, applicability_json, derivation_json
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run([
-        attribute.id,
+      const existingAttributeId = this.scopedAttributeId(
+        executor,
         input.analysisVersionId,
         attribute.entity_id,
         attribute.path,
-        attribute.value === null ? null : jsonText(attribute.value),
-        attribute.value_type,
-        attribute.unit,
-        attribute.state,
-        attribute.quality,
-        jsonText(attribute.applicability),
-        attribute.derivation === null ? null : jsonText(attribute.derivation),
-      ]);
-      for (const evidence of evidenceRecords) this.insertEvidence(executor, input.analysisVersionId, evidence);
-      return this.requireClaim(attribute.id, executor);
+        attribute.applicability,
+      );
+      const persistedAttributeId = existingAttributeId ?? attribute.id;
+      if (existingAttributeId === null) {
+        executor.prepare(
+          `INSERT INTO technical_attributes(
+             id, analysis_version_id, entity_id, path, value_json, value_type, unit, state,
+             quality, applicability_json, derivation_json
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run([
+          attribute.id,
+          input.analysisVersionId,
+          attribute.entity_id,
+          attribute.path,
+          attribute.value === null ? null : jsonText(attribute.value),
+          attribute.value_type,
+          attribute.unit,
+          attribute.state,
+          attribute.quality,
+          jsonText(attribute.applicability),
+          attribute.derivation === null ? null : jsonText(attribute.derivation),
+        ]);
+      }
+      for (const evidence of evidenceRecords) {
+        this.insertEvidence(executor, input.analysisVersionId, {
+          ...evidence,
+          attribute_id: persistedAttributeId,
+        });
+      }
+      return this.requireClaim(persistedAttributeId, executor);
+    });
+  }
+
+  /**
+   * Persists the single active projection for one analysis/entity/path/applicability scope.
+   * Original claims remain append-only in evidence_records; projection reduction never rewrites them.
+   */
+  saveActiveProjection(
+    analysisVersionId: string,
+    projectionInput: TechnicalAttribute,
+    transaction?: SqliteExecutorPort,
+  ): EvidenceClaimAggregate {
+    const projection = TechnicalAttributeSchema.parse(projectionInput);
+    return inTransaction(this.connection, transaction, (executor) => {
+      assertAnalysisMutable(executor, analysisVersionId);
+      if (analysisSchemaVersion(executor, analysisVersionId) !== projection.schema_version) {
+        throw new CoreRepositoryError("invalid_aggregate", "Attribute schema must match its analysis");
+      }
+      const entity = executor.prepare(
+        "SELECT kind FROM entities WHERE id = ? AND analysis_version_id = ?",
+      ).get([projection.entity_id, analysisVersionId]);
+      if (entity === undefined) {
+        throw new CoreRepositoryError("invalid_aggregate", "Attribute entity is outside its analysis");
+      }
+      const definition = TECHNICAL_ATTRIBUTE_PATH_REGISTRY_V1[projection.path];
+      if (!(definition.entity_kinds as readonly string[]).includes(requiredString(entity, "kind"))) {
+        throw new CoreRepositoryError("invalid_aggregate", "Attribute path is not valid for its entity kind");
+      }
+
+      const existingAttributeId = this.scopedAttributeId(
+        executor,
+        analysisVersionId,
+        projection.entity_id,
+        projection.path,
+        projection.applicability,
+      );
+      const persistedAttributeId = existingAttributeId ?? projection.id;
+      if (existingAttributeId === null) {
+        executor.prepare(
+          `INSERT INTO technical_attributes(
+             id, analysis_version_id, entity_id, path, value_json, value_type, unit, state,
+             quality, applicability_json, derivation_json
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run([
+          persistedAttributeId,
+          analysisVersionId,
+          projection.entity_id,
+          projection.path,
+          projection.value === null ? null : jsonText(projection.value),
+          projection.value_type,
+          projection.unit,
+          projection.state,
+          projection.quality,
+          jsonText(projection.applicability),
+          projection.derivation === null ? null : jsonText(projection.derivation),
+        ]);
+      } else {
+        executor.prepare(
+          `UPDATE technical_attributes
+              SET value_json = ?, value_type = ?, unit = ?, state = ?, quality = ?, derivation_json = ?
+            WHERE id = ?`,
+        ).run([
+          projection.value === null ? null : jsonText(projection.value),
+          projection.value_type,
+          projection.unit,
+          projection.state,
+          projection.quality,
+          projection.derivation === null ? null : jsonText(projection.derivation),
+          persistedAttributeId,
+        ]);
+      }
+      return this.requireClaim(persistedAttributeId, executor);
     });
   }
 
@@ -1080,6 +1396,20 @@ export class EvidenceRepository {
     return executor.prepare(
       "SELECT id FROM contradictions WHERE analysis_version_id = ? ORDER BY created_at, id",
     ).all([analysisVersionId]).map((row) => this.requireContradiction(requiredString(row, "id"), executor));
+  }
+
+  private scopedAttributeId(
+    executor: SqliteExecutorPort,
+    analysisVersionId: string,
+    entityId: string,
+    path: string,
+    applicability: TechnicalAttribute["applicability"],
+  ): string | null {
+    const row = executor.prepare(
+      `SELECT id FROM technical_attributes
+        WHERE analysis_version_id = ? AND entity_id = ? AND path = ? AND applicability_json = ?`,
+    ).get([analysisVersionId, entityId, path, jsonText(applicability)]);
+    return row === undefined ? null : requiredString(row, "id");
   }
 
   private insertEvidence(

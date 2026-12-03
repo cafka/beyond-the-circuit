@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "id": "rpi5-key-components-v1",
+  "version": 1,
+  "entries": [
+    {
+      "component_id": "component-rpi5-broadcom-2712zpkfsb00c1t",
+      "stable_key": "observed-marking-broadcom-2712zpkfsb00c1t",
+      "official_name": "BROADCOM 2712ZPKFSB00C1T",
+      "required_face": "either",
+      "required_evidence_state": "officially_verified",
+      "required_source_scope": {
+        "manufacturer": "Raspberry Pi",
+        "family": "Raspberry Pi",
+        "commercial_model": "Raspberry Pi 5",
+        "physical_variant": null,
+        "sku": null,
+        "pcb_revision": null,
+        "software_identifier": null,
+        "valid_from": null,
+        "valid_to": null
+      }
+    }
+  ]
+}

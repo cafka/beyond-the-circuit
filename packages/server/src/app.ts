@@ -8,12 +8,15 @@ import type { Config } from "./config";
 import { Orquestador } from "./orquestador";
 import { crearSesion, type ImagenSesion, type Sesion } from "./sesion";
 import { SessionStore } from "./sessionStore";
+import type { CatalogRuntime } from "./catalog/startup";
 
 export interface DependenciasApp {
   config: Config;
   orquestador: Orquestador;
   modo: "simulado" | "real";
   escenarios?: string[];
+  /** Runtime C–G ya migrado; su ausencia conserva el servidor de identificación existente. */
+  catalog?: CatalogRuntime;
   /** Carpeta con el frontend compilado (opcional). */
   webDist?: string;
   ahora?: () => number;
@@ -248,6 +251,17 @@ export async function crearApp(d: DependenciasApp): Promise<FastifyInstance> {
     return sesion.resultado;
   });
 
+  app.decorate("catalog", d.catalog ?? null);
+  if (d.catalog) {
+    app.addHook("onClose", async () => d.catalog!.close());
+    try {
+      await d.catalog.registerRoutes(app);
+    } catch (catalogError) {
+      await app.close().catch(() => undefined);
+      throw catalogError;
+    }
+  }
+
   if (d.webDist && existsSync(d.webDist)) {
     await app.register(fastifyStatic, { root: d.webDist, wildcard: false });
     app.setNotFoundHandler((req, reply) => {
@@ -263,5 +277,6 @@ export async function crearApp(d: DependenciasApp): Promise<FastifyInstance> {
 declare module "fastify" {
   interface FastifyInstance {
     sesiones: SessionStore;
+    catalog: CatalogRuntime | null;
   }
 }

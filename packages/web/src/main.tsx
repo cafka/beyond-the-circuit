@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
-import { App } from "./App";
+import { ApplicationRouter } from "./CatalogRoute";
 import { crearI18n, guardarIdioma } from "./i18n";
 import "./styles.css";
 
@@ -11,7 +11,7 @@ guardarIdioma(i18n.language as "es" | "en");
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <I18nextProvider i18n={i18n}>
-      <App />
+      <ApplicationRouter />
     </I18nextProvider>
   </StrictMode>,
 );

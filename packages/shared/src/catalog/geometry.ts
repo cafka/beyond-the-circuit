@@ -384,6 +384,16 @@ export const EDUCATIONAL_CLAIM_STATES = [
 export const EducationalClaimStateSchema = z.enum(EDUCATIONAL_CLAIM_STATES);
 export type EducationalClaimState = z.infer<typeof EducationalClaimStateSchema>;
 
+/** Exact evidence pointer retained by the localized card projection. */
+export const EducationalEvidenceLinkSchema = z.strictObject({
+  evidence_id: IdSchema,
+  source_id: IdSchema.nullable(),
+  artifact_id: IdSchema.nullable(),
+  source_pointer: z.string().min(1).nullable(),
+  applicability: CardApplicabilityScopeSchema,
+});
+export type EducationalEvidenceLink = z.infer<typeof EducationalEvidenceLinkSchema>;
+
 const makeEducationalClaimSchema = <T extends EducationalClaimState>(state: T) =>
   z.strictObject({
     id: IdSchema,
@@ -393,6 +403,25 @@ const makeEducationalClaimSchema = <T extends EducationalClaimState>(state: T) =
     applicability: CardApplicabilityScopeSchema,
     evidence_ids: EvidenceIdListSchema.min(1),
     source_ids: IdListSchema.min(1),
+    evidence_links: z.array(EducationalEvidenceLinkSchema).min(1),
+  }).superRefine((claim, context) => {
+    const linkedEvidence = claim.evidence_links.map((link) => link.evidence_id);
+    if (new Set(linkedEvidence).size !== linkedEvidence.length
+        || linkedEvidence.length !== claim.evidence_ids.length
+        || linkedEvidence.some((id) => !claim.evidence_ids.includes(id))) {
+      context.addIssue({
+        code: "custom",
+        path: ["evidence_links"],
+        message: "Claim evidence links must exactly match its evidence IDs",
+      });
+    }
+    if (claim.evidence_links.some((link) => link.source_id !== null && !claim.source_ids.includes(link.source_id))) {
+      context.addIssue({
+        code: "custom",
+        path: ["source_ids"],
+        message: "Every evidence link source must be listed by the claim",
+      });
+    }
   });
 
 export const OfficialEducationalClaimSchema = makeEducationalClaimSchema("officially_verified");
@@ -409,6 +438,7 @@ export const EducationalUnknownSchema = z.strictObject({
   attribute_id: IdSchema,
   label: LabelSchema,
   description: z.string().trim().min(1),
+  applicability: CardApplicabilityScopeSchema,
 });
 export type EducationalUnknown = z.infer<typeof EducationalUnknownSchema>;
 
@@ -416,8 +446,28 @@ export const EducationalContradictionSchema = z.strictObject({
   contradiction_id: IdSchema,
   attribute_id: IdSchema,
   description: z.string().trim().min(1),
+  applicability: CardApplicabilityScopeSchema,
   evidence_ids: EvidenceIdListSchema,
   source_ids: IdListSchema,
+  evidence_links: z.array(EducationalEvidenceLinkSchema),
+}).superRefine((contradiction, context) => {
+  const linkedEvidence = contradiction.evidence_links.map((link) => link.evidence_id);
+  if (new Set(linkedEvidence).size !== linkedEvidence.length
+      || linkedEvidence.length !== contradiction.evidence_ids.length
+      || linkedEvidence.some((id) => !contradiction.evidence_ids.includes(id))) {
+    context.addIssue({
+      code: "custom",
+      path: ["evidence_links"],
+      message: "Contradiction evidence links must exactly match its evidence IDs",
+    });
+  }
+  if (contradiction.evidence_links.some((link) => link.source_id !== null && !contradiction.source_ids.includes(link.source_id))) {
+    context.addIssue({
+      code: "custom",
+      path: ["source_ids"],
+      message: "Every evidence link source must be listed by the contradiction",
+    });
+  }
 });
 export type EducationalContradiction = z.infer<typeof EducationalContradictionSchema>;
 

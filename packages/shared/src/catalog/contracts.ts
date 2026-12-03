@@ -8,7 +8,7 @@ import {
   EvidenceRecordSchema,
   TechnicalAttributeSchema,
 } from "./evidence";
-import { ResourceAttemptResultSchema } from "./operations";
+import { RequestHeaderProfileReferenceSchema, ResourceAttemptResultSchema } from "./operations";
 
 const idSchema = z.string().min(1);
 const timestampSchema = z.string().datetime({ offset: true });
@@ -141,6 +141,7 @@ export const ResourceAttemptSchema = z.strictObject({
   started_at: timestampSchema,
   duration_ms: z.number().int().nonnegative(),
   result: ResourceAttemptResultSchema,
+  request_header_profile: RequestHeaderProfileReferenceSchema.nullable().optional(),
   failure: ResourceFailureSchema.nullable(),
   artifact_id: idSchema.nullable(),
 }).superRefine((attempt, context) => {

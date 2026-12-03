@@ -92,6 +92,34 @@ describe("saneamiento: sin credenciales ni imágenes", () => {
     expect(linea).toContain('"tokens_entrada":120');
   });
 
+  it("conserva conteos de tokens y redacta credenciales token anidadas sin distinguir mayúsculas", () => {
+    const saneado = sanear({
+      tokens_entrada: 120,
+      tokens_salida: 45,
+      tokens_razonamiento: 12,
+      input_tokens: 120,
+      output_token_count: 45,
+      metricas: {
+        ToKeN: "secreto-anidado",
+        access_token: "secreto-de-acceso",
+        API_KEY: "secreto-de-api",
+      },
+    }, { maxCadena: 1_000 });
+
+    expect(saneado).toMatchObject({
+      tokens_entrada: 120,
+      tokens_salida: 45,
+      tokens_razonamiento: 12,
+      input_tokens: 120,
+      output_token_count: 45,
+      metricas: {
+        ToKeN: "[redactado]",
+        access_token: "[redactado]",
+        API_KEY: "[redactado]",
+      },
+    });
+  });
+
   it("omite bytes de imagen y cadenas Base64 largas", () => {
     const b64 = Buffer.alloc(3000, 7).toString("base64");
     const s = sanear({ imagen: new Uint8Array(5000), data: b64, url: `data:image/png;base64,${b64}` }, { maxCadena: 100_000 }) as Record<string, string>;

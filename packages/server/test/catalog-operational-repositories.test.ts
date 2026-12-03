@@ -1,4 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  parseBudgetAuthorization,
+  parsePreflightManifest,
+  parsePreflightReview,
+} from "../src/catalog/application";
 import {
   BudgetRepository,
   CreditRepository,
@@ -64,9 +71,11 @@ function job(): ProcessingJob {
 function manifest(): PreflightManifest {
   return {
     schema_version: V,
+    preflight_contract_version: "2.0",
     id: "manifest-1",
     version: 1,
     manifest_sha256: SHA_A,
+    stage: "discovery_only",
     state: "ready",
     created_at: START,
     valid_from: START,
@@ -79,8 +88,15 @@ function manifest(): PreflightManifest {
       exact_locator: RESOURCE,
       source_adapter_id: "official-source",
       source_adapter_version: "1.0",
+      publisher: "Official Publisher",
+      official_only: true,
+      accepted_media_types: ["model/step"],
     }],
-    converter: null,
+    storage: {
+      catalog_database_path: "C:/btc/catalog/catalog.sqlite",
+      artifact_root: "C:/btc/catalog-artifacts",
+      private_working_root: "C:/btc/catalog-workspaces",
+    },
     isolation: {
       workspace_policy: "isolated",
       process_policy: "sandboxed",
@@ -95,11 +111,10 @@ function manifest(): PreflightManifest {
       response_bytes: 1_000,
       decompressed_bytes: 2_000,
       operation_timeout_ms: 1_000,
-      converter_cpu_ms: 1_000,
-      converter_output_bytes: 1_000,
     },
     operations: [{
       operation_kind: "resource_retrieval",
+      method: "GET",
       exact_resource: RESOURCE,
       required_attempts: 1,
       conservative_amount: 0,
@@ -109,7 +124,19 @@ function manifest(): PreflightManifest {
     required_attempt_count: 1,
     rate_basis_version: "rates-1",
     deterministic_prerequisite_record_id: "validation-prerequisite",
+    required_outcome_coverage: {
+      outcome: "resolve_exact_downstream_official_locators",
+      acceptance_gate_eligible: false,
+      required_official_resource_kinds: ["cad"],
+      required_board_faces: [],
+      required_component_ids: [],
+      requires_official_component_evidence: false,
+      requires_selectable_component_mappings: false,
+      requires_educational_cards: false,
+      requires_immutable_catalog_publication: false,
+    },
     blocking_conditions: [],
+    known_downstream_blocking_conditions: ["Full gate still requires a converter"],
   };
 }
 
@@ -261,6 +288,42 @@ describe("job and idempotency repositories", () => {
 });
 
 describe("preflight, budget, operation, and credit repositories", () => {
+  it("strictly parses and persists the approved discovery files with no converter scope", async () => {
+    const root = resolve(import.meta.dirname, "../../..");
+    const preflightRoot = resolve(root, "data/preflight/raspberry-pi-5");
+    const [manifestText, reviewText, authorizationText] = await Promise.all([
+      readFile(resolve(preflightRoot, "task-19.5-official-locator-discovery.v1.json"), "utf8"),
+      readFile(resolve(preflightRoot, "task-19.5-official-locator-discovery.review.v1.json"), "utf8"),
+      readFile(resolve(preflightRoot, "task-19.5-official-locator-discovery.authorization.v1.json"), "utf8"),
+    ]);
+    const approvedManifest = parsePreflightManifest(manifestText);
+    const approvedReview = parsePreflightReview(reviewText);
+    const approvedAuthorization = parseBudgetAuthorization(authorizationText);
+
+    expect(approvedManifest.converter).toBeUndefined();
+    expect(approvedAuthorization.converter_id_and_version).toBeNull();
+    expect(approvedAuthorization.adapter_ids_and_versions).toEqual([
+      ...new Set(approvedManifest.resources.map((resource) =>
+        `${resource.source_adapter_id}@${resource.source_adapter_version}`)),
+    ]);
+    expect(approvedAuthorization.isolation).toEqual(approvedManifest.isolation);
+
+    const temporary = createTemporaryCatalogDatabase({ prefix: "btc-approved-discovery-files" });
+    try {
+      runCatalogMigrations(temporary.connection);
+      const preflights = new PreflightRepository(temporary.connection);
+      preflights.saveManifest(approvedManifest);
+      preflights.appendReview(approvedReview);
+      expect(new BudgetRepository(temporary.connection, preflights).saveAuthorization(approvedAuthorization))
+        .toEqual(approvedAuthorization);
+      expect(temporary.connection.prepare(
+        "SELECT COUNT(*) AS count FROM attempt_reservations WHERE authorization_id = ?",
+      ).get([approvedAuthorization.id])?.count).toBe(0);
+    } finally {
+      temporary.close();
+    }
+  });
+
   it("binds immutable manifest review and authorization, then atomically reserves an explicit zero estimate", () => {
     const temporary = createTemporaryCatalogDatabase({ prefix: "btc-operational-budget" });
     try {
@@ -327,6 +390,29 @@ describe("preflight, budget, operation, and credit repositories", () => {
       expect(() => temporary.connection.prepare(
         "UPDATE credit_records SET remaining_attempts = 1 WHERE id = 'credit-1'",
       ).run()).toThrow(/append-only/);
+    } finally {
+      temporary.close();
+    }
+  });
+
+  it("persists a checksum-bound discovery authorization after exact approved review", () => {
+    const temporary = createTemporaryCatalogDatabase({ prefix: "btc-operational-discovery-auth" });
+    try {
+      runCatalogMigrations(temporary.connection);
+      const preflights = new PreflightRepository(temporary.connection);
+      const budgets = new BudgetRepository(temporary.connection, preflights);
+      preflights.saveManifest(manifest());
+      preflights.appendReview(review());
+      const discoveryAuthorization: BudgetAuthorization = {
+        ...authorization(),
+        kind: "real_network",
+        allowed_formats: ["model/step"],
+        official_publishers: ["Official Publisher"],
+        official_only: true,
+      };
+
+      expect(budgets.saveAuthorization(discoveryAuthorization)).toEqual(discoveryAuthorization);
+      expect(budgets.getAuthorization(discoveryAuthorization.id)).toEqual(discoveryAuthorization);
     } finally {
       temporary.close();
     }

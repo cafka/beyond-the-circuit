@@ -263,20 +263,98 @@ export const PreflightPhotographSchema = z.strictObject({
   label: IdentifierSchema,
 });
 
+export const RequestHeaderProfileReferenceSchema = z.strictObject({
+  id: IdentifierSchema,
+  version: IdentifierSchema,
+  sha256: Sha256Schema,
+});
+export type RequestHeaderProfileReference = z.infer<typeof RequestHeaderProfileReferenceSchema>;
+
+/**
+ * Static, reviewable request headers for one publisher's public HTML resources.
+ * The strict shape intentionally excludes cookies, credentials, Referer, client hints,
+ * forwarding headers, and challenge-response values.
+ */
+export const PublicHtmlRequestHeaderProfileSchema = z.strictObject({
+  schema_version: z.literal("btc-request-header-profile/1.0"),
+  id: IdentifierSchema,
+  version: IdentifierSchema,
+  profile_sha256: Sha256Schema,
+  publisher: IdentifierSchema,
+  purpose: z.literal("public_html_discovery"),
+  approval: z.strictObject({
+    status: z.literal("project_owner_approved"),
+    approved_for: IdentifierSchema,
+  }),
+  headers: z.strictObject({
+    "user-agent": z.string().trim().min(1).max(300),
+    accept: z.string().trim().min(1).max(300),
+    "accept-language": z.string().trim().min(1).max(200),
+    "accept-encoding": z.string().trim().min(1).max(100),
+  }),
+});
+export type PublicHtmlRequestHeaderProfile = z.infer<typeof PublicHtmlRequestHeaderProfileSchema>;
+
 export const PreflightResourceSchema = z.strictObject({
   operation_kind: PreflightResourceOperationKindSchema,
   resource_kind: IdentifierSchema,
   exact_locator: ExactResourceSchema,
   source_adapter_id: IdentifierSchema,
   source_adapter_version: IdentifierSchema,
+  publisher: IdentifierSchema,
+  official_only: z.literal(true),
+  accepted_media_types: z.array(IdentifierSchema).min(1),
+  request_header_profile: RequestHeaderProfileReferenceSchema.optional(),
 });
 
 export const ConverterIdentitySchema = z.strictObject({
   id: IdentifierSchema,
   version: IdentifierSchema,
+  executable_id: IdentifierSchema,
+  executable_version: IdentifierSchema,
+  executable_path: z.string().trim().min(1).max(1_000),
+  fixed_arguments: z.array(z.string().trim().min(1).max(500)).min(1),
+  shell: z.literal(false),
   allowed_input_formats: z.array(IdentifierSchema).min(1),
   output_format: z.literal("glb"),
 });
+
+export const PreflightStorageRequirementsSchema = z.strictObject({
+  catalog_database_path: z.string().trim().min(1).max(1_000),
+  artifact_root: z.string().trim().min(1).max(1_000),
+  private_working_root: z.string().trim().min(1).max(1_000),
+});
+export type PreflightStorageRequirements = z.infer<typeof PreflightStorageRequirementsSchema>;
+
+export const GlbValidationLimitsSchema = z.strictObject({
+  max_bytes: PositiveIntegerSchema,
+  max_nodes: PositiveIntegerSchema,
+  max_meshes: PositiveIntegerSchema,
+  max_materials: PositiveIntegerSchema,
+  max_buffers: PositiveIntegerSchema,
+  max_buffer_views: PositiveIntegerSchema,
+  max_accessors: PositiveIntegerSchema,
+  max_primitives: PositiveIntegerSchema,
+  max_triangles: PositiveIntegerSchema,
+  max_textures: PositiveIntegerSchema,
+  max_images: PositiveIntegerSchema,
+  max_dimension_mm: PositiveIntegerSchema,
+  allowed_extensions: z.array(IdentifierSchema),
+});
+export type GlbValidationLimits = z.infer<typeof GlbValidationLimitsSchema>;
+
+export const PreflightRequiredOutcomeCoverageSchema = z.strictObject({
+  outcome: z.enum(["resolve_exact_downstream_official_locators", "first_acceptance_gate"]),
+  acceptance_gate_eligible: z.boolean(),
+  required_official_resource_kinds: z.array(IdentifierSchema).min(1),
+  required_board_faces: z.array(z.enum(["front", "rear"])),
+  required_component_ids: z.array(IdentifierSchema),
+  requires_official_component_evidence: z.boolean(),
+  requires_selectable_component_mappings: z.boolean(),
+  requires_educational_cards: z.boolean(),
+  requires_immutable_catalog_publication: z.boolean(),
+});
+export type PreflightRequiredOutcomeCoverage = z.infer<typeof PreflightRequiredOutcomeCoverageSchema>;
 
 export const IsolationControlsSchema = z.strictObject({
   workspace_policy: IdentifierSchema,
@@ -299,8 +377,32 @@ export const OperationLimitsSchema = z.strictObject({
 });
 export type OperationLimits = z.infer<typeof OperationLimitsSchema>;
 
+export const PreflightOperationLimitsSchema = z
+  .strictObject({
+    network_attempts: NonNegativeIntegerSchema,
+    conversion_attempts: NonNegativeIntegerSchema,
+    concurrent_operations: PositiveIntegerSchema,
+    redirects: NonNegativeIntegerSchema,
+    response_bytes: PositiveIntegerSchema,
+    decompressed_bytes: PositiveIntegerSchema,
+    operation_timeout_ms: PositiveIntegerSchema,
+    converter_cpu_ms: PositiveIntegerSchema.optional(),
+    converter_output_bytes: PositiveIntegerSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    const converterLimitsPresent = value.converter_cpu_ms !== undefined || value.converter_output_bytes !== undefined;
+    if (value.conversion_attempts === 0 && converterLimitsPresent) {
+      ctx.addIssue({ code: "custom", message: "Discovery-only limits omit converter CPU and output fields" });
+    }
+    if (value.conversion_attempts > 0 && (value.converter_cpu_ms === undefined || value.converter_output_bytes === undefined)) {
+      ctx.addIssue({ code: "custom", message: "Conversion attempts require converter CPU and output limits" });
+    }
+  });
+export type PreflightOperationLimits = z.infer<typeof PreflightOperationLimitsSchema>;
+
 export const PlannedOperationSchema = z.strictObject({
   operation_kind: OperationKindSchema,
+  method: z.literal("GET").nullable(),
   exact_resource: ExactResourceSchema,
   required_attempts: PositiveIntegerSchema,
   conservative_amount: NonNegativeAmountSchema,
@@ -316,12 +418,18 @@ export type MonetaryAmount = z.infer<typeof MonetaryAmountSchema>;
 export const PREFLIGHT_MANIFEST_STATES = ["ready", "blocked", "expired"] as const;
 export const PreflightManifestStateSchema = z.enum(PREFLIGHT_MANIFEST_STATES);
 
+export const PREFLIGHT_MANIFEST_CONTRACT_VERSION = "2.0" as const;
+export const PREFLIGHT_STAGES = ["discovery_only", "full_real_e2e"] as const;
+export const PreflightStageSchema = z.enum(PREFLIGHT_STAGES);
+
 export const PreflightManifestSchema = z
   .strictObject({
     schema_version: SchemaVersionSchema,
+    preflight_contract_version: z.literal(PREFLIGHT_MANIFEST_CONTRACT_VERSION),
     id: IdentifierSchema,
     version: PositiveIntegerSchema,
     manifest_sha256: Sha256Schema,
+    stage: PreflightStageSchema,
     state: PreflightManifestStateSchema,
     created_at: DateTimeSchema,
     valid_from: DateTimeSchema,
@@ -329,15 +437,19 @@ export const PreflightManifestSchema = z
     identification_result: PreflightIdentificationReferenceSchema,
     photographs: z.array(PreflightPhotographSchema).min(1),
     resources: z.array(PreflightResourceSchema).min(1),
-    converter: ConverterIdentitySchema.nullable(),
+    storage: PreflightStorageRequirementsSchema,
+    converter: ConverterIdentitySchema.optional(),
+    glb_validation_limits: GlbValidationLimitsSchema.optional(),
     isolation: IsolationControlsSchema,
-    limits: OperationLimitsSchema,
+    limits: PreflightOperationLimitsSchema,
     operations: z.array(PlannedOperationSchema).min(1),
     conservative_totals: z.array(MonetaryAmountSchema).min(1),
     required_attempt_count: PositiveIntegerSchema,
     rate_basis_version: IdentifierSchema,
     deterministic_prerequisite_record_id: IdentifierSchema,
+    required_outcome_coverage: PreflightRequiredOutcomeCoverageSchema,
     blocking_conditions: z.array(SafeTextSchema),
+    known_downstream_blocking_conditions: z.array(SafeTextSchema),
   })
   .superRefine((value, ctx) => {
     if (!validInterval(value)) {
@@ -368,8 +480,60 @@ export const PreflightManifestSchema = z
       }
     }
     const conversionPlanned = value.operations.some((operation) => operation.operation_kind === "cad_conversion");
-    if (conversionPlanned !== (value.converter !== null)) {
-      ctx.addIssue({ code: "custom", path: ["converter"], message: "CAD conversion plans require one exact converter, and unused converters are not allowed" });
+    if (value.stage === "discovery_only") {
+      if (conversionPlanned || value.converter !== undefined || value.glb_validation_limits !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["stage"],
+          message: "Discovery-only manifests cannot authorize conversion or include converter/GLB output configuration",
+        });
+      }
+      if (
+        value.required_outcome_coverage.outcome !== "resolve_exact_downstream_official_locators"
+        || value.required_outcome_coverage.acceptance_gate_eligible
+        || value.required_outcome_coverage.required_board_faces.length > 0
+        || value.required_outcome_coverage.required_component_ids.length > 0
+        || value.required_outcome_coverage.requires_official_component_evidence
+        || value.required_outcome_coverage.requires_selectable_component_mappings
+        || value.required_outcome_coverage.requires_educational_cards
+        || value.required_outcome_coverage.requires_immutable_catalog_publication
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["required_outcome_coverage"],
+          message: "Discovery-only manifests must explicitly limit their outcome to exact downstream official locators, not acceptance",
+        });
+      }
+    } else {
+      if (!conversionPlanned || value.converter === undefined || value.glb_validation_limits === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["converter"],
+          message: "Full real-E2E manifests require a planned conversion, exact converter execution configuration, and GLB limits",
+        });
+      }
+      if (
+        value.required_outcome_coverage.outcome !== "first_acceptance_gate"
+        || !value.required_outcome_coverage.acceptance_gate_eligible
+        || !value.required_outcome_coverage.required_board_faces.includes("front")
+        || !value.required_outcome_coverage.required_board_faces.includes("rear")
+        || !value.required_outcome_coverage.requires_official_component_evidence
+        || !value.required_outcome_coverage.requires_selectable_component_mappings
+        || !value.required_outcome_coverage.requires_educational_cards
+        || !value.required_outcome_coverage.requires_immutable_catalog_publication
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["required_outcome_coverage"],
+          message: "Full real-E2E manifests require complete first-acceptance outcome coverage",
+        });
+      }
+    }
+    for (const operation of value.operations) {
+      const isNetwork = ["documentation_discovery", "source_inspection", "resource_retrieval"].includes(operation.operation_kind);
+      if ((isNetwork && operation.method !== "GET") || (!isNetwork && operation.method !== null)) {
+        ctx.addIssue({ code: "custom", path: ["operations"], message: "Network operations require exact GET and non-network operations require null method" });
+      }
     }
     const attempts = value.operations.reduce((sum, operation) => sum + operation.required_attempts, 0);
     if (attempts !== value.required_attempt_count) {
@@ -429,6 +593,39 @@ export const PreflightReviewSchema = z
   .readonly();
 export type PreflightReview = z.infer<typeof PreflightReviewSchema>;
 
+/** Machine-readable request for an owner decision. It is not an approval record. */
+export const PreflightReviewRequestSchema = z
+  .strictObject({
+    schema_version: SchemaVersionSchema,
+    id: IdentifierSchema,
+    manifest_id: IdentifierSchema,
+    manifest_version: PositiveIntegerSchema,
+    manifest_sha256: Sha256Schema,
+    status: z.literal("pending_user_approval"),
+    decision: z.null(),
+    requested_at: DateTimeSchema,
+    authorization_fields_to_approve: z.strictObject({
+      stage: PreflightStageSchema,
+      outcome: z.literal("resolve_exact_downstream_official_locators"),
+      operation_kinds: z.array(OperationKindSchema).min(1),
+      methods: z.array(z.literal("GET")).min(1),
+      exact_resources: z.array(ExactResourceSchema).min(1),
+      adapter_ids_and_versions: z.array(IdentifierSchema).min(1),
+      request_header_profiles: z.array(RequestHeaderProfileReferenceSchema).optional(),
+      official_publishers: z.array(IdentifierSchema).min(1),
+      official_only: z.literal(true),
+      accepted_media_types: z.array(IdentifierSchema).min(1),
+      isolation: IsolationControlsSchema,
+      limits: PreflightOperationLimitsSchema,
+      max_attempts: PositiveIntegerSchema,
+      max_amounts: z.array(MonetaryAmountSchema).min(1),
+      valid_from: DateTimeSchema,
+      valid_until: DateTimeSchema,
+    }),
+  })
+  .readonly();
+export type PreflightReviewRequest = z.infer<typeof PreflightReviewRequestSchema>;
+
 export const AUTHORIZATION_KINDS = ["real_network", "paid_external", "real_e2e", "forced_validation"] as const;
 export const AuthorizationKindSchema = z.enum(AUTHORIZATION_KINDS);
 export const AUTHORIZATION_STATES = ["active", "revoked", "exhausted", "expired"] as const;
@@ -438,10 +635,13 @@ const BudgetScopeShape = {
   operation_kinds: z.array(OperationKindSchema).min(1),
   exact_resources: z.array(ExactResourceSchema).min(1),
   adapter_ids_and_versions: z.array(IdentifierSchema),
+  request_header_profiles: z.array(RequestHeaderProfileReferenceSchema).optional(),
+  official_publishers: z.array(IdentifierSchema).optional(),
+  official_only: z.boolean().optional(),
   converter_id_and_version: IdentifierSchema.nullable(),
   allowed_formats: z.array(IdentifierSchema),
   isolation: IsolationControlsSchema,
-  limits: OperationLimitsSchema,
+  limits: PreflightOperationLimitsSchema,
 } as const;
 
 export const BudgetScopeSchema = z.strictObject(BudgetScopeShape).superRefine((value, ctx) => {
@@ -449,6 +649,7 @@ export const BudgetScopeSchema = z.strictObject(BudgetScopeShape).superRefine((v
     hasDuplicates(value.operation_kinds) ||
     hasDuplicates(value.exact_resources) ||
     hasDuplicates(value.adapter_ids_and_versions) ||
+    hasDuplicates((value.request_header_profiles ?? []).map((profile) => `${profile.id}@${profile.version}:${profile.sha256}`)) ||
     hasDuplicates(value.allowed_formats)
   ) {
     ctx.addIssue({ code: "custom", message: "Budget scope entries must be unique" });
@@ -482,12 +683,25 @@ export const BudgetAuthorizationSchema = z
       hasDuplicates(value.operation_kinds) ||
       hasDuplicates(value.exact_resources) ||
       hasDuplicates(value.adapter_ids_and_versions) ||
+      hasDuplicates((value.request_header_profiles ?? []).map((profile) => `${profile.id}@${profile.version}:${profile.sha256}`)) ||
+      hasDuplicates(value.official_publishers ?? []) ||
       hasDuplicates(value.allowed_formats) ||
       hasDuplicates(value.max_amounts.map((amount) => amount.currency_or_credit))
     ) {
       ctx.addIssue({ code: "custom", message: "Authorization scope and amount entries must be unique" });
     }
-    if (value.kind === "real_e2e") {
+    const preflightReferences = [
+      value.preflight_manifest_id,
+      value.preflight_manifest_version,
+      value.preflight_manifest_sha256,
+      value.reviewed_by_review_id,
+    ];
+    const hasAnyPreflightReference = preflightReferences.some((field) => field !== null);
+    const hasAllPreflightReferences = preflightReferences.every((field) => field !== null);
+    if (hasAnyPreflightReference && !hasAllPreflightReferences) {
+      ctx.addIssue({ code: "custom", message: "Preflight-bound authorization references must be all present or all absent" });
+    }
+    if (value.kind === "real_e2e" && !hasAllPreflightReferences) {
       for (const field of ["preflight_manifest_id", "preflight_manifest_version", "preflight_manifest_sha256", "reviewed_by_review_id"] as const) {
         if (value[field] === null) {
           ctx.addIssue({ code: "custom", path: [field], message: "Real E2E authorization must reference the approved manifest and review" });
@@ -530,7 +744,7 @@ export const RealE2EAdmissionSchema = z
   .superRefine((value, ctx) => {
     const { manifest, review, authorization } = value;
     const mismatches: string[] = [];
-    if (manifest.state !== "ready" || manifest.blocking_conditions.length > 0) mismatches.push("manifest_not_ready");
+    if (manifest.state !== "ready" || manifest.stage !== "full_real_e2e" || manifest.blocking_conditions.length > 0) mismatches.push("manifest_not_ready");
     if (!dateWithinInterval(value.requested_at, manifest)) mismatches.push("manifest_expired");
     if (review.decision !== "approved") mismatches.push("review_missing_or_rejected");
     if (
@@ -556,15 +770,25 @@ export const RealE2EAdmissionSchema = z
     const manifestAdapters = new Set(
       manifest.resources.map((resource) => `${resource.source_adapter_id}@${resource.source_adapter_version}`),
     );
+    const manifestHeaderProfiles = new Set(
+      manifest.resources.flatMap((resource) => resource.request_header_profile === undefined
+        ? []
+        : [`${resource.request_header_profile.id}@${resource.request_header_profile.version}:${resource.request_header_profile.sha256}`]),
+    );
     const manifestFormats = new Set([
+      ...manifest.resources.flatMap((resource) => resource.accepted_media_types),
       ...(manifest.converter?.allowed_input_formats ?? []),
-      ...(manifest.converter === null ? [] : [manifest.converter.output_format]),
+      ...(manifest.converter === undefined ? [] : [manifest.converter.output_format]),
     ]);
-    const converterIdentity = manifest.converter === null ? null : `${manifest.converter.id}@${manifest.converter.version}`;
+    const converterIdentity = manifest.converter === undefined ? null : `${manifest.converter.id}@${manifest.converter.version}`;
+    const authorizationHeaderProfiles = new Set((authorization.request_header_profiles ?? []).map((profile) =>
+      `${profile.id}@${profile.version}:${profile.sha256}`));
     const scopeBroadened =
       authorization.operation_kinds.some((kind) => !manifestOperationKinds.has(kind)) ||
       authorization.exact_resources.some((resource) => !manifestResources.has(resource)) ||
       authorization.adapter_ids_and_versions.some((adapter) => !manifestAdapters.has(adapter)) ||
+      authorizationHeaderProfiles.size !== manifestHeaderProfiles.size ||
+      [...authorizationHeaderProfiles].some((profile) => !manifestHeaderProfiles.has(profile)) ||
       authorization.allowed_formats.some((format) => !manifestFormats.has(format)) ||
       authorization.converter_id_and_version !== converterIdentity;
     if (scopeBroadened) mismatches.push("authorization_scope_broadened");
@@ -593,7 +817,7 @@ export const RealE2EAdmissionSchema = z
       "converter_output_bytes",
     ];
     const weakerLimits =
-      limitKeys.some((key) => authorization.limits[key] > manifest.limits[key]) ||
+      limitKeys.some((key) => manifest.limits[key] === undefined || authorization.limits[key] > manifest.limits[key]!) ||
       authorization.isolation.workspace_policy !== manifest.isolation.workspace_policy ||
       authorization.isolation.process_policy !== manifest.isolation.process_policy ||
       authorization.isolation.network_egress_policy !== manifest.isolation.network_egress_policy ||
@@ -626,6 +850,7 @@ export const AttemptReservationSchema = z
     operation_kind: OperationKindSchema,
     exact_resource: ExactResourceSchema,
     adapter_id_and_version: IdentifierSchema.nullable(),
+    request_header_profile: RequestHeaderProfileReferenceSchema.nullable().optional(),
     converter_id_and_version: IdentifierSchema.nullable(),
     format: IdentifierSchema.nullable(),
     reserved_amount: NonNegativeAmountSchema,
@@ -681,16 +906,26 @@ export const CATALOG_MATCH_RESULTS = ["accepted", "rejected", "manual_review", "
 export const CatalogMatchResultSchema = z.enum(CATALOG_MATCH_RESULTS);
 export const CATALOG_MATCH_REASON_CODES = [
   "verified_identity_match",
+  "catalog_entry_missing",
+  "active_analysis_missing",
+  "manufacturer_not_verified",
+  "commercial_model_not_verified",
   "identity_mismatch",
   "partial_name_only",
   "family_only",
   "image_similarity_only",
   "unknown_revision",
   "unknown_variant",
+  "unknown_sku",
   "applicability_mismatch",
-  "schema_incompatible",
-  "checksum_changed",
   "applicability_expired",
+  "schema_incompatible",
+  "rules_incompatible",
+  "source_not_reusable",
+  "projection_invalid",
+  "artifact_missing",
+  "artifact_inactive",
+  "checksum_changed",
   "unresolved_contradiction",
   "artifact_integrity_failed",
   "manual_review_required",
@@ -1065,6 +1300,12 @@ export const CATALOG_HTTP_ERROR_CODES = [
   "analysis_not_found",
   "idempotency_conflict",
   "artifact_not_active",
+  "artifact_not_found",
+  "artifact_pending",
+  "artifact_quarantined",
+  "artifact_failed",
+  "artifact_media_not_allowed",
+  "artifact_range_not_satisfiable",
   "authorization_required",
   "authorization_rejected",
   "budget_exceeded",

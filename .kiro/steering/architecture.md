@@ -73,3 +73,20 @@ Decisiones pendientes: calibración con muestras reales de los criterios de acep
 ## 9. Instrucción de uso para Kiro
 
 Este texto es contexto arquitectónico permanente, no un prompt que autorice implementación. Referenciar este Steering desde las Specs. Mientras la etapa de configuración no esté aprobada, no generar código, iniciar Specs, instalar dependencias, llamar APIs ni iniciar agentes o workflows. Una vez autorizada la primera Spec, comenzar únicamente por Requirements y solicitar aprobación explícita antes de pasar a Design, luego a Tasks y finalmente a la implementación. No dar una aprobación por supuesta. Los hooks de shell efectuarán comprobaciones deterministas; no deben modificar código ni invocar servicios externos por iniciativa propia. No debe suponer que todas las placas disponen de los mismos archivos, ni imponer un formato único de documentación, ni codificar solo para los ejemplos iniciales.
+
+
+## 10. Metodología operativa para la entrega funcional
+
+Estas reglas se aplican a Kiro y a todos sus subagentes durante la implementación aprobada:
+
+- Usar Git y los logs existentes como evidencia principal del desarrollo.
+- Actualizar el estado de las tareas con el mínimo registro necesario.
+- No generar informes individuales de validación ni documentación redundante.
+- No delegar tareas exclusivamente administrativas a subagentes.
+- No calcular huellas adicionales únicamente para registrar resultados de pruebas.
+- Evitar releer documentos que no hayan cambiado.
+- Postergar pruebas exhaustivas, refinamientos y optimizaciones que no sean imprescindibles para el funcionamiento inmediato.
+- Concentrar el trabajo en código funcional, integración entre módulos y resultados reales observables.
+- Conservar la trazabilidad de las fuentes documentales, los controles presupuestarios y las medidas de seguridad existentes.
+
+La prioridad operativa es completar el primer ciclo funcional con recuperación documental, descubrimiento y conversión CAD a GLB, visualización 3D, asociación de componentes, fichas educativas y persistencia en el catálogo. Las pruebas omitidas o postergadas deben permanecer registradas sin declararse aprobadas.

@@ -1,2 +1,19 @@
-/** Catalog application use cases are introduced by later implementation tasks. */
-export {};
+export * from "./analysisIngestor";
+export * from "./identityVerifier";
+export * from "./documentationPlanner";
+export * from "./budgetGuard";
+export * from "./artifactLifecycleCoordinator";
+export * from "./evidenceResolutionService";
+export * from "./sourceFindingNormalizationService";
+export * from "./cadGeometrySourceSelector";
+export * from "./glbValidator";
+export * from "./componentMeshMappingService";
+export * from "./operationalRecorder";
+export * from "./educationalCardService";
+export * from "./viewerProjectionService";
+export * from "./catalogMatcher";
+export * from "./catalogPublisher";
+export * from "./reanalysisService";
+export * from "./catalogAnalysisOrchestrator";
+export * from "./realE2EPreflightCoordinator";
+export * from "./realE2ERunner";

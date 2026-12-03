@@ -1,3 +1,4 @@
+import type { EducationalCard } from "@btc/shared";
 import { describe, expect, it } from "vitest";
 import {
   CatalogRepository,
@@ -213,7 +214,7 @@ describe("education repository", () => {
       runCatalogMigrations(temporary.connection);
       seedContent(temporary.connection);
       const repository = new EducationRepository(temporary.connection);
-      const card = {
+      const card: EducationalCard = {
         schema_version: "1.0",
         id: "card-1",
         component_id: "component-1",
@@ -224,7 +225,7 @@ describe("education repository", () => {
         unknown_attribute_ids: ["attribute-unknown"],
         contradiction_ids: ["contradiction-1"],
         source_ids: ["source-1"],
-      } as const;
+      };
 
       expect(repository.saveCard(card)).toEqual(card);
       expect(repository.getCard(card.id)).toEqual(card);

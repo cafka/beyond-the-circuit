@@ -6,6 +6,7 @@ export const en: Diccionario = {
     subtitulo: "Visual identification of electronic boards",
     modo_simulado: "Simulated mode: answers come from test providers, not from Gemini.",
     escenario: "Test scenario",
+    catalogo: "Explore catalog",
   },
   idioma: { etiqueta: "Language", es: "Español", en: "English" },
   captura: {

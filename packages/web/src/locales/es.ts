@@ -4,6 +4,7 @@ export const es = {
     subtitulo: "Identificación visual de placas electrónicas",
     modo_simulado: "Modo simulado: las respuestas provienen de proveedores de prueba, no de Gemini.",
     escenario: "Escenario de prueba",
+    catalogo: "Explorar catálogo",
   },
   idioma: { etiqueta: "Idioma", es: "Español", en: "English" },
   captura: {

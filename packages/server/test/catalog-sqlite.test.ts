@@ -80,6 +80,7 @@ describe("catalog migrations 001 through 004", () => {
         { version: 2, name: "002_artifacts_and_evidence", appliedAt: "2026-02-03T04:05:06.000Z" },
         { version: 3, name: "003_geometry_and_education", appliedAt: "2026-02-03T04:05:06.000Z" },
         { version: 4, name: "004_operations_and_validation", appliedAt: "2026-02-03T04:05:06.000Z" },
+        { version: 5, name: "005_request_header_profile_binding", appliedAt: "2026-02-03T04:05:06.000Z" },
       ]);
       expect(migrationChecksum(CATALOG_MIGRATIONS[0]!)).toBe("025b6289502b0d3984706a641a4d6fd44167f1432574f7ab8b34796c27d2a2f0");
       expect(migrationChecksum(CATALOG_MIGRATIONS[1]!)).toBe("9dc669a1c588a84c5111d66b4996378def12318c4a0e4737eed1aaefeeac3a23");
@@ -175,6 +176,7 @@ describe("catalog migrations 001 through 004", () => {
           { version: 2, name: "002_artifacts_and_evidence" },
           { version: 3, name: "003_geometry_and_education" },
           { version: 4, name: "004_operations_and_validation" },
+          { version: 5, name: "005_request_header_profile_binding" },
         ]);
       } finally {
         verified.close();

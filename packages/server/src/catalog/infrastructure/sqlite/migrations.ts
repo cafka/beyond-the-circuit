@@ -492,7 +492,7 @@ CREATE TABLE budget_authorizations (
   created_at TEXT NOT NULL,
   CHECK (julianday(valid_until) > julianday(valid_from)),
   CHECK (
-    (kind = 'real_e2e' AND preflight_manifest_id IS NOT NULL AND preflight_manifest_version IS NOT NULL AND preflight_manifest_sha256 IS NOT NULL AND reviewed_by_review_id IS NOT NULL)
+    (preflight_manifest_id IS NOT NULL AND preflight_manifest_version IS NOT NULL AND preflight_manifest_sha256 IS NOT NULL AND reviewed_by_review_id IS NOT NULL)
     OR
     (kind <> 'real_e2e' AND preflight_manifest_id IS NULL AND preflight_manifest_version IS NULL AND preflight_manifest_sha256 IS NULL AND reviewed_by_review_id IS NULL)
   ),
@@ -643,7 +643,7 @@ END;
 
 CREATE TRIGGER trg_budget_authorizations_review_insert
 BEFORE INSERT ON budget_authorizations
-WHEN NEW.kind = 'real_e2e' AND NOT EXISTS (
+WHEN NEW.preflight_manifest_id IS NOT NULL AND NOT EXISTS (
   SELECT 1
   FROM preflight_reviews AS review
   JOIN preflight_manifests AS manifest
@@ -660,7 +660,7 @@ WHEN NEW.kind = 'real_e2e' AND NOT EXISTS (
     AND julianday(NEW.valid_until) <= julianday(manifest.valid_until)
 )
 BEGIN
-  SELECT RAISE(ABORT, 'real E2E authorization requires an approved checksum-matched ready manifest review');
+  SELECT RAISE(ABORT, 'preflight-bound authorization requires an approved checksum-matched ready manifest review');
 END;
 
 CREATE TRIGGER trg_budget_authorizations_scope_immutable
@@ -747,11 +747,44 @@ BEGIN
 END;
 `;
 
+const MIGRATION_005_SQL = `
+ALTER TABLE resource_attempts
+  ADD COLUMN request_header_profile_json TEXT NULL
+  CHECK (request_header_profile_json IS NULL OR json_valid(request_header_profile_json));
+
+ALTER TABLE attempt_reservations
+  ADD COLUMN request_header_profile_json TEXT NULL
+  CHECK (request_header_profile_json IS NULL OR json_valid(request_header_profile_json));
+`;
+
+const MIGRATION_006_SQL = `
+CREATE TABLE catalog_publication_snapshots (
+  catalog_entry_id TEXT NOT NULL,
+  analysis_version_id TEXT NOT NULL,
+  locale TEXT NOT NULL CHECK (locale IN ('es', 'en')),
+  viewer_json TEXT NOT NULL CHECK (json_valid(viewer_json)),
+  gate_report_json TEXT NOT NULL CHECK (json_valid(gate_report_json)),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (catalog_entry_id, analysis_version_id, locale),
+  FOREIGN KEY (catalog_entry_id) REFERENCES catalog_entries(id) ON DELETE RESTRICT,
+  FOREIGN KEY (analysis_version_id) REFERENCES analysis_versions(id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TRIGGER trg_catalog_publication_snapshots_no_update
+BEFORE UPDATE ON catalog_publication_snapshots
+BEGIN SELECT RAISE(ABORT, 'catalog publication snapshots are immutable'); END;
+CREATE TRIGGER trg_catalog_publication_snapshots_no_delete
+BEFORE DELETE ON catalog_publication_snapshots
+BEGIN SELECT RAISE(ABORT, 'catalog publication snapshots are immutable'); END;
+`;
+
 export const CATALOG_MIGRATIONS: readonly CatalogMigration[] = Object.freeze([
   Object.freeze({ version: 1, name: "001_catalog_core", sql: MIGRATION_001_SQL }),
   Object.freeze({ version: 2, name: "002_artifacts_and_evidence", sql: MIGRATION_002_SQL }),
   Object.freeze({ version: 3, name: "003_geometry_and_education", sql: MIGRATION_003_SQL }),
   Object.freeze({ version: 4, name: "004_operations_and_validation", sql: MIGRATION_004_SQL }),
+  Object.freeze({ version: 5, name: "005_request_header_profile_binding", sql: MIGRATION_005_SQL }),
+  Object.freeze({ version: 6, name: "006_catalog_publication_snapshots", sql: MIGRATION_006_SQL }),
 ]);
 
 const CREATE_MIGRATION_TABLE_SQL = `

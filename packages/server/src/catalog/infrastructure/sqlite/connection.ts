@@ -3,13 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DatabaseSync,
-  type SQLInputValue,
   type StatementResultingChanges,
   type StatementSync,
 } from "node:sqlite";
 import type {
   SqliteConnectionPort,
   SqliteExecutorPort,
+  SqliteNamedParameters,
   SqliteParameters,
   SqliteRow,
   SqliteRunResult,
@@ -43,7 +43,7 @@ function validateTemporaryPrefix(prefix: string): void {
   }
 }
 
-function isNamedParameters(parameters: SqliteParameters): parameters is Readonly<Record<string, SQLInputValue>> {
+function isNamedParameters(parameters: SqliteParameters): parameters is SqliteNamedParameters {
   return !Array.isArray(parameters);
 }
 

@@ -11,6 +11,7 @@ import {
   IdempotencyRecordSchema,
   OfficialCadSearchReportSchema,
   PreflightManifestSchema,
+  PreflightReviewRequestSchema,
   PreflightReviewSchema,
   ProcessingJobSchema,
   RealE2EAdmissionSchema,
@@ -46,12 +47,36 @@ const limits = {
   converter_output_bytes: 3_000_000,
 };
 
+const storage = {
+  catalog_database_path: "C:/btc/catalog/catalog.sqlite",
+  artifact_root: "C:/btc/catalog-artifacts",
+  private_working_root: "C:/btc/catalog-workspaces",
+};
+
+const glbLimits = {
+  max_bytes: 3_000_000,
+  max_nodes: 10_000,
+  max_meshes: 5_000,
+  max_materials: 5_000,
+  max_buffers: 16,
+  max_buffer_views: 20_000,
+  max_accessors: 20_000,
+  max_primitives: 20_000,
+  max_triangles: 1_000_000,
+  max_textures: 512,
+  max_images: 512,
+  max_dimension_mm: 1_000,
+  allowed_extensions: [],
+};
+
 function manifest() {
   return {
     schema_version: V,
+    preflight_contract_version: "2.0" as const,
     id: "preflight-1",
     version: 1,
     manifest_sha256: SHA_A,
+    stage: "full_real_e2e" as const,
     state: "ready" as const,
     created_at: START,
     valid_from: START,
@@ -65,19 +90,30 @@ function manifest() {
         exact_locator: "https://example.invalid/board.step",
         source_adapter_id: "official-source",
         source_adapter_version: "1.0",
+        publisher: "Official Publisher",
+        official_only: true as const,
+        accepted_media_types: ["model/step"],
       },
     ],
+    storage,
     converter: {
       id: "converter",
       version: "1.0",
+      executable_id: "converter-cli",
+      executable_version: "1.0",
+      executable_path: "C:/tools/converter.exe",
+      fixed_arguments: ["--input", "{input}", "--output", "{output}"],
+      shell: false as const,
       allowed_input_formats: ["step"],
       output_format: "glb" as const,
     },
+    glb_validation_limits: glbLimits,
     isolation,
     limits,
     operations: [
       {
         operation_kind: "resource_retrieval" as const,
+        method: "GET" as const,
         exact_resource: "https://example.invalid/board.step",
         required_attempts: 2,
         conservative_amount: 0,
@@ -85,6 +121,7 @@ function manifest() {
       },
       {
         operation_kind: "cad_conversion" as const,
+        method: null,
         exact_resource: "artifact:cad-1",
         required_attempts: 1,
         conservative_amount: 0.25,
@@ -95,7 +132,19 @@ function manifest() {
     required_attempt_count: 3,
     rate_basis_version: "rates-2026-12",
     deterministic_prerequisite_record_id: "validation-1",
+    required_outcome_coverage: {
+      outcome: "first_acceptance_gate" as const,
+      acceptance_gate_eligible: true,
+      required_official_resource_kinds: ["cad", "component_evidence"],
+      required_board_faces: ["front" as const, "rear" as const],
+      required_component_ids: ["component-1"],
+      requires_official_component_evidence: true,
+      requires_selectable_component_mappings: true,
+      requires_educational_cards: true,
+      requires_immutable_catalog_publication: true,
+    },
     blocking_conditions: [],
+    known_downstream_blocking_conditions: [],
   };
 }
 
@@ -216,6 +265,76 @@ describe("preflight, review, authorization, and ledger schemas", () => {
     const parsed = PreflightManifestSchema.parse(manifest());
     expect(parsed.operations[0]?.conservative_amount).toBe(0);
     expect(Object.isFrozen(parsed)).toBe(true);
+  });
+
+  it("accepts a discovery-only manifest without converter output fields and rejects acceptance claims", () => {
+    const { converter: _converter, glb_validation_limits: _glbLimits, ...base } = manifest();
+    const { converter_cpu_ms: _cpu, converter_output_bytes: _output, ...networkLimits } = base.limits;
+    const discovery = {
+      ...base,
+      stage: "discovery_only" as const,
+      limits: { ...networkLimits, conversion_attempts: 0 },
+      operations: [base.operations[0]!],
+      conservative_totals: [{ amount: 0, currency_or_credit: "USD" }],
+      required_attempt_count: 2,
+      required_outcome_coverage: {
+        outcome: "resolve_exact_downstream_official_locators" as const,
+        acceptance_gate_eligible: false,
+        required_official_resource_kinds: ["cad", "schematic"],
+        required_board_faces: [],
+        required_component_ids: [],
+        requires_official_component_evidence: false,
+        requires_selectable_component_mappings: false,
+        requires_educational_cards: false,
+        requires_immutable_catalog_publication: false,
+      },
+      known_downstream_blocking_conditions: ["Converter remains unresolved for the full gate"],
+    };
+    expect(PreflightManifestSchema.safeParse(discovery).success).toBe(true);
+    expect(PreflightManifestSchema.safeParse({
+      ...discovery,
+      required_outcome_coverage: { ...discovery.required_outcome_coverage, acceptance_gate_eligible: true },
+    }).success).toBe(false);
+  });
+
+  it("models a pending checksum-bound review request without approving it", () => {
+    const parsed = PreflightReviewRequestSchema.parse({
+      schema_version: V,
+      id: "review-request-1",
+      manifest_id: "preflight-discovery-1",
+      manifest_version: 1,
+      manifest_sha256: SHA_A,
+      status: "pending_user_approval",
+      decision: null,
+      requested_at: START,
+      authorization_fields_to_approve: {
+        stage: "discovery_only",
+        outcome: "resolve_exact_downstream_official_locators",
+        operation_kinds: ["documentation_discovery"],
+        methods: ["GET"],
+        exact_resources: ["https://example.invalid/board"],
+        adapter_ids_and_versions: ["official-source@1.0"],
+        official_publishers: ["Official Publisher"],
+        official_only: true,
+        accepted_media_types: ["text/html"],
+        isolation,
+        limits: {
+          network_attempts: 1,
+          conversion_attempts: 0,
+          concurrent_operations: 1,
+          redirects: 2,
+          response_bytes: 1_000_000,
+          decompressed_bytes: 2_000_000,
+          operation_timeout_ms: 10_000,
+        },
+        max_attempts: 1,
+        max_amounts: [{ amount: 0, currency_or_credit: "USD" }],
+        valid_from: START,
+        valid_until: END,
+      },
+    });
+    expect(parsed.status).toBe("pending_user_approval");
+    expect(parsed.decision).toBeNull();
   });
 
   it("rejects wildcard resources, mismatched totals, attempts, and blockers", () => {
