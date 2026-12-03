@@ -27,10 +27,11 @@ Todos están en `scripts\`, resuelven la raíz del proyecto, usan Node.js del si
 | `validar.ps1 [-Forzar] [-SinE2E]` | typecheck → tests → e2e en secuencia; espera cada etapa, comprueba el código de salida y se detiene en la primera falla. Informe en `logs\validacion\ultimo-informe.md` (aprobadas, fallidas, duración, errores). Si la huella del código no cambió desde la última validación exitosa, no repite (salvo `-Forzar`). Fuerza modo simulado y quita las credenciales: **nunca hace inferencias reales** |
 | `punto-control.ps1` | `git diff --check` + formato de Specs + `validar.ps1` (con caché). Es lo que ejecuta el hook al terminar una tarea; se usa a mano cuando una tarea se completa fuera del mecanismo de Specs |
 | `desplegar-local.ps1 -Modo simulado\|real\|diagnostico` | Detiene solo el servidor anterior de este proyecto (procesos `node` cuya línea de comandos pertenece al repositorio; si el puerto lo usa otro proceso, se detiene sin tocarlo), inicia el servidor con `iniciar.ps1` o `iniciar-real.ps1` (que compilan el frontend) y comprueba por HTTP `/api/config`, la página principal y el modo. No toca `data\` (registro presupuestario) |
-| `publicar.ps1 -Mensaje "..." [-Rutas a,b] [-SoloComprobar]` | Commit y push de un bloque validado. Verifica repositorio, rama actual, identidad, remoto y autenticación (`git ls-remote`); ejecuta `validar.ps1`; excluye `.env`, `logs\`, `data\`, `node_modules\`, `.tools\`, `dist\` y claves; busca claves en el diff. No crea ramas ni usa force push. Si algo falla, no hace commit |
+| `publicar.ps1 -Mensaje "..." [-Rutas a,b] [-SoloComprobar]` | Commit y push de un bloque validado. Verifica repositorio, rama actual, identidad, remoto y autenticación (`git ls-remote`); ejecuta `validar.ps1` (con caché); excluye `.env`, `logs\`, `data\`, `node_modules\`, `.tools\`, `dist\`, `config-real.json` y claves; busca claves en el diff. Nunca crea commits vacíos; si no hay archivos modificados pero hay commits locales sin publicar, los empuja. Tras el push verifica que el SHA local coincida con el remoto. Una sola publicación a la vez. No crea ramas ni usa force push. Si algo falla, no hace commit |
+| `autorizar-publicacion.ps1 -Mensaje "..." [-Rutas a,b] [-Ahora] [-Cancelar]` | **Punto de control explícito de publicación**: marca el bloque actual como estable y autorizado (`.kiro\publicacion-autorizada.json`, no versionado). El hook `PostTaskExec` lo publica al terminar la próxima tarea si el punto de control pasa, y borra la marca. `-Ahora` publica en el momento por el mismo recorrido |
 | `iniciar.ps1`, `iniciar-real.ps1 [-Diagnostico]` | Inicio en primer plano (simulado; real; real con prompts y respuestas en los logs, solo en 127.0.0.1) |
 
-Registros de las automatizaciones: `logs\hooks.jsonl`, `logs\validaciones.jsonl`, `logs\despliegues.jsonl`, `logs\publicaciones.jsonl`, `logs\puntos-control.jsonl`. Los candados de `logs\locks\` evitan ejecuciones concurrentes.
+Registros de las automatizaciones: `logs\hooks.jsonl`, `logs\validaciones.jsonl`, `logs\despliegues.jsonl`, `logs\publicaciones.jsonl` (autorizada, publicado con SHA local y remoto, sin cambios, detenido con motivo, omitido por concurrencia), `logs\puntos-control.jsonl`. Los candados de `logs\locks\` evitan ejecuciones concurrentes.
 
 ## Hooks de Kiro
 
@@ -39,7 +40,7 @@ Definidos en `.kiro\hooks\task-checks.json`. Todos son de tipo **command** y lla
 | Evento | Hook | Efecto |
 |---|---|---|
 | `PreTaskExec` | `pre-task` | Steering y Skill presentes y no vacíos, formato de Specs y entorno rápido. Código 2 **bloquea** la tarea si falta algo obligatorio |
-| `PostTaskExec` | `post-task` | `scripts\punto-control.ps1`. Hasta 600 s; con la caché, si el código no cambió termina en segundos |
+| `PostTaskExec` | `post-task` | `scripts\punto-control.ps1`. Si pasa **y** existe una autorización de publicación, ejecuta `scripts\publicar.ps1` con su mensaje y sus rutas, y luego borra la autorización. El evento no distingue un bloque estable de una subtarea: sin autorización explícita nunca publica. Hasta 600 s; con la caché, si el código no cambió termina en segundos |
 | `SessionStart` | `inicio-sesion` | Una línea de estado (entorno, última validación, servidor) que se agrega al contexto, para evitar exploraciones repetidas |
 | `PostFileSave` (`.kiro/specs/*.md`) | `spec-guardada` | Formato de la Spec guardada |
 
@@ -53,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File scripts\validar.ps1      # equivalente 
 
 ## Llamadas reales a Gemini
 
-Requieren la autorización de la usuaria. Configuración: `pruebas-reales\config-real.json` (política habilitada, presupuesto global y número de llamadas), diario `data\real-calls-ledger.jsonl` (creado una sola vez con `npm run ledger:init -- ruta\config.json`; se niega a sobrescribirlo) y `GEMINI_API_KEY` solo en el entorno del servidor.
+Requieren la autorización de la usuaria. Configuración: `pruebas-reales\config-real.json`, copia local no versionada de la plantilla `pruebas-reales\config-real.ejemplo.json` (que deja las llamadas reales deshabilitadas) con la política habilitada, el presupuesto global y el número de llamadas; diario `data\real-calls-ledger.jsonl` (creado una sola vez con `npm run ledger:init -- ruta\config.json`; se niega a sobrescribirlo) y `GEMINI_API_KEY` solo en el entorno del servidor.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\desplegar-local.ps1 -Modo real          # o -Modo diagnostico

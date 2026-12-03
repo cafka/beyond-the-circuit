@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   CONFIG_POR_DEFECTO,
@@ -32,6 +34,12 @@ describe("configuración (tarea 3)", () => {
     c.real.max_budget_usd = 1;
     c.real.max_calls = 10;
     expect(validarConfig(c).real.enabled).toBe(true);
+  });
+
+  it("la plantilla versionada de configuración real es válida y deja las llamadas reales deshabilitadas", () => {
+    const ruta = fileURLToPath(new URL("../../../pruebas-reales/config-real.ejemplo.json", import.meta.url));
+    const c = validarConfig(JSON.parse(readFileSync(ruta, "utf8")));
+    expect(c.real).toMatchObject({ enabled: false, approval_id: null, max_budget_usd: 0, max_calls: 0 });
   });
 
   it("no contiene claves ni credenciales", () => {

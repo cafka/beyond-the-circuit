@@ -50,6 +50,21 @@ try {
       $s = & "$PSScriptRoot\..\punto-control.ps1"
       $codigo = $LASTEXITCODE
       $resumen = ($s | Select-Object -Last 1)
+      # Publicación: solo con punto de control aprobado y autorización explícita del bloque
+      # (el evento no distingue un bloque estable de una subtarea).
+      $marca = Join-Path $script:BtcRaiz ".kiro\publicacion-autorizada.json"
+      if ($codigo -eq 0 -and (Test-Path $marca)) {
+        $aut = Get-Content $marca -Raw -Encoding utf8 | ConvertFrom-Json
+        $p = & "$PSScriptRoot\..\publicar.ps1" -Mensaje $aut.mensaje -Rutas @($aut.rutas)
+        $codigoPub = $LASTEXITCODE
+        $linea = ($p | Where-Object { $_ -match '^(PUBLICADO|NO PUBLICADO|SIN CAMBIOS|OCUPADO)' } | Select-Object -Last 1)
+        if ($codigoPub -eq 0 -and $linea -notmatch '^OCUPADO') { Remove-Item $marca -Force }
+        $resumen = "$resumen | publicación: $linea"
+        Write-Output "publicacion: $linea"
+        if ($codigoPub -ne 0) { $codigo = 1 }
+      } elseif (Test-Path $marca) {
+        $resumen = "$resumen | publicación pendiente: el punto de control no pasó"
+      }
     }
     "inicio-sesion" {
       # Estado breve para el contexto de la sesión (stdout se reenvía al agente).

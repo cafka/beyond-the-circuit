@@ -17,3 +17,8 @@ data/
 
 # Registros estructurados (pueden contener prompts y respuestas en modo diagnóstico)
 logs/
+
+# Configuración real local (política y presupuesto autorizados); se versiona solo la plantilla
+pruebas-reales/config-real.json
+# Marca local de autorización de publicación (punto de control explícito)
+.kiro/publicacion-autorizada.json
