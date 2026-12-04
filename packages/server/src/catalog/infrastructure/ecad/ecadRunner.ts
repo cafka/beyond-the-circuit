@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -41,8 +41,19 @@ export const ITC_REQUIRED_FILES = [
   "supplement-ecad-regions.py", "native-ecad-frame.py", "ecad-geometry.py",
   "register-ecad.py", "physical-registration-policy.json",
   "assemble-local-components.py", "convert-step.py", "cad_face_diagnostics.py",
-  "native-package-supplement.py", "physical-recovery.py",
+  "native-package-supplement.py", "physical-recovery.py", "mechanical-dimensions.py",
 ] as const;
+
+/** Beyond the Circuit wrapper (not vendored): one-PcbDoc ZIP + reader geometry from ITC ecad-geometry.py. */
+export const ALTIUM_NATIVE_GEOMETRY_SCRIPT = "btc:altium-native-geometry.py" as const;
+const OWN_SCRIPTS: Readonly<Record<string, string>> = {
+  [ALTIUM_NATIVE_GEOMETRY_SCRIPT]: resolve(import.meta.dirname, "../../../../scripts/ecad/altium-native-geometry.py"),
+};
+
+/** Absolute path of a vendored ITC script or of a Beyond the Circuit wrapper. */
+export function ecadScriptPath(libraryDir: string, script: string): string {
+  return OWN_SCRIPTS[script] ?? join(libraryDir, script);
+}
 
 /** Install commands shown when KiCad is missing (Windows first; the server runs on Windows). */
 export const KICAD_INSTALL_COMMAND = "winget install --id KiCad.KiCad -e   (or set BTC_KICAD_CLI to the absolute path of kicad-cli)" as const;
@@ -64,8 +75,12 @@ export interface KicadRuntime {
  */
 export function detectKicadRuntime(env: NodeJS.ProcessEnv = process.env): KicadRuntime | null {
   const configured = [env.BTC_KICAD_CLI, env.ITC_KICAD_CLI].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
-  const programFiles = [env.ProgramFiles, env["ProgramFiles(x86)"], "C:\\Program Files"].filter((value): value is string => typeof value === "string");
-  const windows = programFiles.flatMap((root) => ["10.0", "9.0", "8.0"].map((version) => join(root, "KiCad", version, "bin", "kicad-cli.exe")));
+  // Machine-wide installs (Program Files) and per-user installs (%LOCALAPPDATA%\Programs\KiCad).
+  const roots = [
+    ...[env.ProgramFiles, env["ProgramFiles(x86)"], "C:\\Program Files"].filter((value): value is string => typeof value === "string").map((root) => join(root, "KiCad")),
+    ...(typeof env.LOCALAPPDATA === "string" ? [join(env.LOCALAPPDATA, "Programs", "KiCad")] : []),
+  ];
+  const windows = roots.flatMap((root) => ["10.0", "9.0", "8.0"].map((version) => join(root, version, "bin", "kicad-cli.exe")));
   for (const cli of [...configured, "kicad-cli", ...windows]) {
     if (cli !== "kicad-cli" && !isFile(cli)) continue;
     const probe = spawnSync(cli, ["version"], { encoding: "utf8", windowsHide: true, timeout: 30_000, shell: false });
@@ -79,6 +94,12 @@ export function detectKicadRuntime(env: NodeJS.ProcessEnv = process.env): KicadR
 
 function isFile(path: string): boolean {
   try { return statSync(path).isFile(); } catch { return false; }
+}
+
+/** A KiCad library folder that actually holds libraries: `*.pretty` (footprints) or `*.3dshapes` (3D models). */
+function holdsLibraries(path: string | undefined, suffix: ".pretty" | ".3dshapes"): path is string {
+  if (!isDirectory(path)) return false;
+  try { return readdirSync(path).some((name) => name.endsWith(suffix) && isDirectory(join(path, name))); } catch { return false; }
 }
 
 const VendorManifestSchema = z.object({
@@ -183,7 +204,7 @@ export async function detectEcadRuntime(input: {
           vendor: { repository: manifest.repository, commit: manifest.commit, license: manifest.license, readerSuite: manifest.reader_suite },
           packages: Object.fromEntries(names.map((name) => [name, pins.get(name)!])),
           scriptSha256,
-          library: isDirectory(footprintDir) && isDirectory(modelDir) ? { footprintDir, modelDir } : null,
+          library: holdsLibraries(footprintDir, ".pretty") && holdsLibraries(modelDir, ".3dshapes") ? { footprintDir, modelDir } : null,
           kicad,
         };
       }
@@ -204,6 +225,12 @@ export interface EcadBuildRequest {
   readonly format: "kicad" | "eagle" | "gerber" | "altium";
   readonly files: readonly EcadInputFile[];
   readonly mainFile: string | null;
+  /**
+   * Official PDF documents already retrieved for this board (publisher-linked). Used only as candidate sources of
+   * documented package dimensions (ITC mechanical-dimensions); a document must state the exact part, package, pin
+   * count and a literal dimension table to contribute anything.
+   */
+  readonly documents?: ReadonlyArray<{ readonly url: string; readonly bytes: Uint8Array }>;
 }
 
 export type EcadBuildResult =
@@ -510,7 +537,9 @@ export class EcadBuilder {
       if (error instanceof EcadStepError) return { ok: false, code: error.code, message: error.message.slice(0, 500) };
       return { ok: false, code: "invalid_output", message: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 500) : "ECAD output was invalid" };
     } finally {
-      await rm(root, { recursive: true, force: true }).catch(() => undefined);
+      // BTC_ECAD_KEEP_WORK=1 keeps the private working folder for diagnosis (never set in normal runs).
+      if (process.env.BTC_ECAD_KEEP_WORK === "1") notes.push(`work_dir_kept: ${root}`);
+      else await rm(root, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
@@ -524,12 +553,20 @@ export class EcadBuilder {
     try {
       const prepared = await this.prepareInputs(request, join(root, "in"));
       const readDir = join(root, "read");
-      await this.python("ecad-readers/common.py", [prepared.source, readDir], ctx);
+      let designInput: string;
+      if (request.format === "altium") {
+        // ITC registers Altium from the native PcbDoc records (ecad-geometry.py on a one-PcbDoc ZIP); a curved outline
+        // only contributes vertices as landmarks. The delivered-reader route rejects curved outlines.
+        designInput = await this.altiumNativeGeometry(prepared.source, readDir, ctx);
+      } else {
+        await this.python("ecad-readers/common.py", [prepared.source, readDir], ctx);
+        designInput = join(readDir, "ecad.json");
+      }
       const geometry = await readJson(join(readDir, "geometry.json"), ItcGeometrySchema);
       const target = join(root, "target.glb");
       await writeFile(target, targetGlb);
       const output = join(root, "registration.json");
-      await this.python("register-ecad.py", [join(readDir, "ecad.json"), target, output], ctx);
+      await this.python("register-ecad.py", [designInput, target, output], ctx);
       const registration = await readJson(output, EcadRegistrationSchema);
       return { ok: true, registration, geometry, runtime: this.runtime };
     } catch (error) {
@@ -650,7 +687,8 @@ export class EcadBuilder {
           try {
             const requestFile = join(out, "physical-request.json");
             const physical = join(out, "physical.glb");
-            await writeFile(requestFile, JSON.stringify({ directory: ctx.root, base: current, ecad: ecadJson, nativeSource: safe, frame: "native", photo: join(ctx.root, "photo-evidence.json"), dimensions: null }));
+            const dimensions = await this.documentedDimensions(doc, request.documents ?? [], localFile, out, ctx, notes);
+            await writeFile(requestFile, JSON.stringify({ directory: ctx.root, base: current, ecad: ecadJson, nativeSource: safe, frame: "native", photo: join(ctx.root, "photo-evidence.json"), dimensions }));
             await this.python("physical-recovery.py", [requestFile, physical], ctx);
             const report = await readJson(join(out, "physical.physical.json"), PhysicalReportSchema);
             if (report.sourceSHA256 !== sha256Of(await readBounded(current, MAX_GLB_BYTES)) || report.outputSHA256 !== sha256Of(await readBounded(physical, MAX_GLB_BYTES)) || report.preservedOriginalBinary !== true) {
@@ -833,6 +871,78 @@ export class EcadBuilder {
     }
   }
 
+  /**
+   * ITC mechanical-dimensions.mjs without web search: queries for discrete components with an exact part number,
+   * pins and mounting that have no compatible library package; documents are the official PDFs of this board.
+   * `mechanical-dimensions.py` accepts a value only from a literal dimension table bound to part, package and pins.
+   * Returns the dimensions file for physical-recovery.py, or null when nothing could be queried.
+   */
+  private async documentedDimensions(
+    doc: KicadDocument,
+    documents: ReadonlyArray<{ readonly url: string; readonly bytes: Uint8Array }>,
+    localFile: string,
+    out: string,
+    ctx: RunContext,
+    notes: string[],
+  ): Promise<string | null> {
+    if (documents.length === 0) { notes.push("documented_dimensions: no official PDF available"); return null; }
+    let compatible = new Set<string>();
+    try {
+      const local = await readJson(localFile, ItcLocalReportSchema);
+      compatible = new Set(local.components.filter((row) => ["compatible", "preserved_native", "excluded"].includes(row.status)).map((row) => row.designator ?? ""));
+    } catch { /* no library report */ }
+    const electrical = /^\s*\d+(?:[.,]\d+)?\s*(?:[pnumkmgµ]?\s*(?:[Ωohmva%fw]|hz|henry|farad)|[pnumkµ]|[rkm](?:\d+)?)\s*$/iu;
+    const queries: Array<Record<string, unknown>> = [];
+    const seen = new Set<string>();
+    for (const component of doc.geometry.components) {
+      const raw = component as Record<string, unknown>;
+      const designator = typeof component.designator === "string" ? component.designator : null;
+      if (designator === null || compatible.has(designator)) continue;
+      const part = [raw.partNumber, component.value].find((value): value is string => typeof value === "string" && value.length >= 3) ?? null;
+      if (part === null || !/[a-z]/iu.test(part) || !/\d/u.test(part) || electrical.test(part)) continue;
+      const pads = doc.geometry.pads.filter((pad) => pad.component === component.index && String((pad as Record<string, unknown>).pin ?? "").trim().length > 0);
+      if (pads.length === 0) continue;
+      const plated = pads.map((pad) => (pad as Record<string, unknown>).plated === true);
+      const holes = pads.map((pad) => (pad.hole ?? 0) > 0);
+      const mounting = plated.every(Boolean) ? "TH" : holes.every((hole) => !hole) ? "SMD" : "unknown";
+      const footprint = typeof component.footprint === "string" ? component.footprint.split(":").at(-1) ?? null : null;
+      const packages = [...new Set([raw.package, footprint].filter((value): value is string => typeof value === "string" && value.length > 0))];
+      const query = { component: component.index, designator, manufacturer: typeof raw.manufacturer === "string" ? raw.manufacturer : null, part, packages, pins: new Set(pads.map((pad) => String((pad as Record<string, unknown>).pin))).size, mounting };
+      const key = JSON.stringify([query.part, query.packages, query.pins, query.mounting, query.component]);
+      if (!seen.has(key)) { seen.add(key); queries.push(query); }
+    }
+    if (queries.length === 0) { notes.push("documented_dimensions: no component with an exact part number lacks a body"); return null; }
+    const docsDir = join(out, "mechanical-docs");
+    await mkdir(docsDir, { recursive: true });
+    const sources: Array<Record<string, unknown>> = [];
+    for (const document of documents.slice(0, 24)) {
+      if (Buffer.from(document.bytes.subarray(0, 5)).toString("latin1") !== "%PDF-") continue;
+      const sha = sha256Of(document.bytes);
+      const file = join(docsDir, `${sha.slice(0, 24)}.pdf`);
+      await writeFile(file, document.bytes);
+      sources.push({ url: document.url, sha256: sha, file, authorityBasis: "publisher_link", origins: [{ url: document.url }], license: { status: "undetermined", redistributionAuthorized: false } });
+    }
+    if (sources.length === 0) { notes.push("documented_dimensions: no official PDF available"); return null; }
+    const requestFile = join(out, "mechanical-request.json");
+    const output = join(out, "mechanical-dimensions.json");
+    await writeFile(requestFile, JSON.stringify({ queries, documents: sources, indexDirectory: join(out, "mechanical-index") }));
+    try {
+      await this.python("mechanical-dimensions.py", [requestFile, output], ctx, { timeoutMs: this.libraryTimeout() });
+      const result = await readJson(output, z.object({ components: z.array(z.object({ status: z.string() }).passthrough()).default([]) }).passthrough());
+      notes.push(`documented_dimensions: ${result.components.filter((row) => row.status === "documented_candidate").length}/${queries.length} parts with a documented body table in ${sources.length} official PDF(s)`);
+      return output;
+    } catch (error) {
+      notes.push(`documented_dimensions_failed: ${error instanceof Error ? error.message : "error"}`.slice(0, 300));
+      return null;
+    }
+  }
+
+  /** Packs the PcbDoc into a one-member ZIP and writes `geometry.json` with ITC's native Altium reader. Returns the ZIP. */
+  private async altiumNativeGeometry(pcbdoc: string, readDir: string, ctx: RunContext): Promise<string> {
+    await this.python(ALTIUM_NATIVE_GEOMETRY_SCRIPT, [pcbdoc, this.runtime.libraryDir, readDir], ctx);
+    return join(readDir, "design.zip");
+  }
+
   private libraryTimeout(): number {
     return Math.max(this.options.timeoutMs ?? 180_000, 240_000);
   }
@@ -880,7 +990,7 @@ export class EcadBuilder {
   }
 
   private async python(
-    script: (typeof ITC_REQUIRED_FILES)[number],
+    script: (typeof ITC_REQUIRED_FILES)[number] | typeof ALTIUM_NATIVE_GEOMETRY_SCRIPT,
     args: readonly string[],
     ctx: RunContext,
     options: { timeoutMs?: number; library?: boolean } = {},
@@ -896,10 +1006,12 @@ export class EcadBuilder {
     if (options.library === true && this.runtime.library !== null) {
       env.ITC_KICAD_FOOTPRINT_DIR = this.runtime.library.footprintDir;
       env.ITC_KICAD_MODEL_DIR = this.runtime.library.modelDir;
-      if (process.env.ITC_LIBRARY_CACHE !== undefined) env.ITC_LIBRARY_CACHE = process.env.ITC_LIBRARY_CACHE;
+      // The footprint index (one SQLite row per installed footprint, invalidated by mtime/size) must outlive the
+      // private run folder; otherwise every run re-indexes the whole library and the package search times out.
+      env.ITC_LIBRARY_CACHE = process.env.ITC_LIBRARY_CACHE ?? join(this.options.workRoot ?? tmpdir(), "kicad-library-index");
     }
     const outcome = await new Promise<{ exitCode: number | null; stderr: string; timedOut: boolean }>((resolve) => {
-      const child = spawn(this.runtime.executablePath, [...this.runtime.launcherArguments, join(this.runtime.libraryDir, script), ...args], {
+      const child = spawn(this.runtime.executablePath, [...this.runtime.launcherArguments, ecadScriptPath(this.runtime.libraryDir, script), ...args], {
         cwd: work, windowsHide: true, shell: false, stdio: ["ignore", "ignore", "pipe"], env,
       });
       let stderr = "";
@@ -915,6 +1027,7 @@ export class EcadBuilder {
       const failure = pythonFailure(script, outcome.stderr, outcome.timedOut);
       throw new EcadStepError(failure.code, failure.message);
     }
-    ctx.steps.push({ script, sha256: this.runtime.scriptSha256[script]!, duration_ms: Date.now() - started });
+    const scriptSha = this.runtime.scriptSha256[script] ?? sha256Of(await readFile(ecadScriptPath(this.runtime.libraryDir, script)));
+    ctx.steps.push({ script, sha256: scriptSha, duration_ms: Date.now() - started });
   }
 }

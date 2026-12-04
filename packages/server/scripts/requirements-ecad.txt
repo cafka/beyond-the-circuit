@@ -1,10 +1,15 @@
 # Python 3.12 packages needed by the vendored Inside the Circuit ECAD scripts that the server invokes.
-# Pins come from the ITC requirements-release.txt at the vendored commit.
+# Pins come from the ITC requirements-release.txt at the vendored commit, plus the physical-recovery stack.
 #   numpy: ecad-readers (EAGLE, compose), registration, supplement, local components
 #   Pillow: extract-pcb-presentation.py (imported by ecad-geometry.py and build-ecad-base.py)
 #   cadquery-ocp: OpenCascade bindings used by build-ecad-base.py to build the drilled substrate
-# Not installed on purpose: opencv-python-headless, shapely, scipy and PyMuPDF are only needed by
-# physical-recovery.py and the PDF dimension extraction, which this server does not invoke.
+#   shapely, scipy, opencv-python-headless: physical-recovery.py (documented-dimension bodies, registration)
+#   PyMuPDF: mechanical-dimensions.py (vector PDF dimension tables)
+# Install exactly with: py -3.12 -m pip install --requirement packages/server/scripts/requirements-ecad.txt
 numpy==2.5.5
 Pillow==12.3.0
 cadquery-ocp==7.9.3.1.1
+shapely==2.2.0
+scipy==1.18.1
+opencv-python-headless==5.1.0.95
+PyMuPDF==2.2

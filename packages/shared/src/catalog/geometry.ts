@@ -16,6 +16,21 @@ const LabelSchema = z.string().trim().min(1);
 
 /** Stable viewer-only root for a loaded glTF scene without one named CAD ancestor. */
 export const GLTF_SCENE_ROOT_SENTINEL = "__btc_gltf_scene_root__" as const;
+
+/**
+ * A mapping may name a glTF node by index (`gltf-node:<n>`) when CAD exports reuse the same node name for many
+ * parts (e.g. every "0402" resistor). The GLB itself is never renamed.
+ */
+export const GLTF_NODE_INDEX_PREFIX = "gltf-node:" as const;
+export function gltfNodeIndexReference(index: number): string {
+  return `${GLTF_NODE_INDEX_PREFIX}${index}`;
+}
+/** Node index of a `gltf-node:<n>` reference, or null for an ordinary node name. */
+export function parseGltfNodeIndexReference(name: string): number | null {
+  if (!name.startsWith(GLTF_NODE_INDEX_PREFIX)) return null;
+  const value = name.slice(GLTF_NODE_INDEX_PREFIX.length);
+  return /^(?:0|[1-9]\d{0,8})$/u.test(value) ? Number(value) : null;
+}
 const IdListSchema = z.array(IdSchema).refine(
   (values) => new Set(values).size === values.length,
   "Identifiers must be unique",

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ViewerProjectionSchema,
   GLTF_SCENE_ROOT_SENTINEL,
+  gltfNodeIndexReference,
   type BoardFace,
   type ComponentMeshMapping,
   type ViewerPresentation,
@@ -284,6 +285,13 @@ export function resolveProjectionNodes(root: Object3D, projectionInput: ViewerPr
   const names = new Map<string, Object3D[]>();
   let recorded = false;
   root.traverse((node) => { if (sourceNodeName(node) !== null) recorded = true; });
+  // `gltf-node:<n>` mapping references (CAD exports that reuse one name for many parts) resolve by glTF node index.
+  root.traverse((node) => {
+    const index = node.userData[GLTF_NODE_INDEX_KEY];
+    if (typeof index !== "number") return;
+    const key = gltfNodeIndexReference(index);
+    if (!names.has(key)) names.set(key, [node]);
+  });
   root.traverse((node) => {
     // With recorded glTF names only glTF nodes are indexed; primitive meshes inside a node are not separate names.
     const name = recorded ? sourceNodeName(node) : node.name;

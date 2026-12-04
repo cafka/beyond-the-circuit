@@ -1,4 +1,4 @@
-import { GLTF_SCENE_ROOT_SENTINEL, type BoardFace, type GlbArtifactReference } from "@btc/shared";
+import { GLTF_SCENE_ROOT_SENTINEL, parseGltfNodeIndexReference, type BoardFace, type GlbArtifactReference } from "@btc/shared";
 import type { ArtifactStore } from "../ports";
 import {
   ArtifactLifecycleCoordinator,
@@ -736,6 +736,11 @@ export class GlbValidator {
       face: null,
     }));
     const resolve = (name: string, path: string): number | null => {
+      const byIndex = parseGltfNodeIndexReference(name);
+      if (byIndex !== null) {
+        if (byIndex >= nodes.length) { diagnostics.add("mapping_node_missing", path, "Referenced glTF node index is out of range"); return null; }
+        return byIndex;
+      }
       const matches = names.get(name) ?? [];
       if (matches.length !== 1) {
         diagnostics.add(matches.length === 0 ? "mapping_node_missing" : "mapping_node_duplicate", path, "Required node name must resolve to exactly one GLB node");

@@ -149,6 +149,11 @@ const MAX_LINKED_DOCUMENTS = 12;
 const MAX_MAPPINGS = 40;
 const FETCH_ATTEMPTS = 2;
 const STRUCTURAL_WORDS = new Set(["PCB", "BOARD", "ASSEMBLY", "COMPONENT", "BODY", "PART", "MODEL", "SOLID", "ROOT", "SCENE"]);
+/** Matcher reasons that always forbid reuse: conflicting evidence or a damaged/expired published version. */
+const HARD_MATCH_REASONS: ReadonlySet<string> = new Set([
+  "unresolved_contradiction", "applicability_expired", "artifact_missing", "artifact_inactive", "checksum_changed",
+  "artifact_integrity_failed", "catalog_entry_missing", "active_analysis_missing", "schema_incompatible",
+]);
 const KIND_PRIORITY: readonly ResourceKind[] = ["cad", "mechanical", "schematic", "pinout", "bom", "revision_note"];
 
 export interface GenericCatalogPipelineOptions {
@@ -624,13 +629,46 @@ export class GenericCatalogPipeline {
           state.metrics.catalog_reuse = { entry_id: row.id, version };
           return { referenceId: `match:${row.id}`, partial: false, warnings, decision: "reuse", catalogEntryId: row.id };
         }
-        warnings.push({ code: `catalog_${outcome.outcome}`, message: `Existing entry ${row.id} was not reusable for this identity.` });
+        // The strict matcher requires officially verified identity claims and geometry records that published
+        // entries of this pipeline and their presentation successors do not carry, so it can never accept them.
+        // Reuse the published projection when nothing decisive argues against it: same identity key, discriminators
+        // compatible (checked above), none of the matcher's hard reasons, and the published GLB intact.
+        const reasons = outcome.decision.reason_codes as readonly string[];
+        const hard = reasons.filter((reason) => HARD_MATCH_REASONS.has(reason));
+        if (hard.length === 0 && await this.publishedGlbIntact(snapshot.viewer)) {
+          state.reuse = { entryId: row.id };
+          state.metrics.catalog_reuse = { entry_id: row.id, version, basis: "published_projection_same_identity", matcher_reasons: reasons };
+          return { referenceId: `match:${row.id}`, partial: false, warnings, decision: "reuse", catalogEntryId: row.id };
+        }
+        warnings.push({ code: `catalog_${outcome.outcome}`, message: `Existing entry ${row.id} was not reusable for this identity (${reasons.join(", ")}).`.slice(0, 500) });
       } catch (error) {
         warnings.push({ code: "catalog_match_error", message: error instanceof Error ? error.message : "Catalog match failed" });
       }
     }
     void identity;
     return { referenceId: `match:fresh:${ctx.analysisVersionId}`, partial: false, warnings, decision: "fresh", catalogEntryId: null };
+  }
+
+  /** Official PDF documents retrieved in this run (datasheets, schematics, mechanical drawings), for documented dimensions. */
+  private async officialPdfs(state: RunState): Promise<Array<{ url: string; bytes: Uint8Array }>> {
+    const pdfs: Array<{ url: string; bytes: Uint8Array }> = [];
+    for (const doc of state.retrieved.values()) {
+      if (!doc.source.official || !doc.mediaType.toLowerCase().includes("pdf") || pdfs.length >= 24) continue;
+      try { pdfs.push({ url: doc.source.locator, bytes: await this.readBytes(doc.artifactId) }); } catch { /* unreadable artifact is skipped */ }
+    }
+    return pdfs;
+  }
+
+  /** The projection's GLB exists, is active and still has the checksum the projection names. */
+  private async publishedGlbIntact(viewer: ViewerProjection): Promise<boolean> {
+    const reference = viewer.glb_artifact;
+    if (reference === null) return false;
+    try {
+      const artifact = await this.o.artifactLifecycle.verifyActive(reference.id);
+      return artifact.sha256 === reference.checksum.toLowerCase() && artifact.media_type === reference.media_type;
+    } catch {
+      return false;
+    }
   }
 
   // ---------------------------------------------------------------- discovery
@@ -1399,7 +1437,7 @@ export class GenericCatalogPipeline {
           warnings.push({ code: "ecad_member_extraction_failed", message: error instanceof Error ? error.message : "ECAD archive could not be read" });
           continue;
         }
-        const built = await builder.build({ format: plan.format, files, mainFile: plan.mainFile }, signal, options);
+        const built = await builder.build({ format: plan.format, files, mainFile: plan.mainFile, documents: await this.officialPdfs(state) }, signal, options);
         if (!built.ok) {
           warnings.push({ code: `ecad_${built.code}`, message: `${plan.format}: ${built.message}` });
           if (built.code === "missing_dependency") return false;
@@ -1985,6 +2023,9 @@ export class GenericCatalogPipeline {
       glb_validated: state.validation !== null,
       mappings: state.ecad !== null ? state.ecad.mapped.length : state.mappings.length + (state.ecadEnrichment?.mapped.length ?? 0),
       geometry_route: state.route,
+      // Volumetric component bodies of the ECAD reconstruction (library packages, documented volumes, design models).
+      component_bodies: state.ecad === null ? 0
+        : state.ecad.model.geometry.library_bodies + state.ecad.model.geometry.documented_volumes + (state.ecad.model.geometry.source_models ?? 0),
     };
     for (const locale of ["es", "en"] as const) {
       this.snapshots.save({ catalogEntryId: entryId, analysisVersionId: ctx.analysisVersionId, locale, viewer: state.views[locale], gateReport, createdAt: publishedAt });

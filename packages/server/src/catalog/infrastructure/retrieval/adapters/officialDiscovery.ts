@@ -483,12 +483,13 @@ export interface CrawlAsset {
 }
 
 /** Accessory words (ITC accessoryLink): a file that names one of them documents something other than the board itself. */
-const ACCESSORY_WORDS = new Set(["case", "enclosure", "housing", "shell", "cover", "lid", "bumper", "stand", "mount", "bracket", "holder", "printable", "addon", "accessory", "accessories"]);
+const ACCESSORY_WORDS = new Set(["case", "enclosure", "housing", "shell", "cover", "lid", "bumper", "stand", "mount", "bracket", "holder", "printable", "addon", "accessory", "accessories", "shield", "shields", "hat", "cape", "carrier"]);
 /** Format and packaging words that do not change what a file documents. */
 const FORMAT_WORDS = new Set([
   "altium", "kicad", "eagle", "allegro", "orcad", "gerber", "gerbers", "pcb", "pcbdoc", "brd", "sch", "schematic", "schematics",
   "layout", "step", "stp", "zip", "cad", "files", "file", "design", "designs", "model", "models", "mechanical", "drawing",
-  "3d", "d", "assembly", "board", "pdf", "r", "v", "rev", "revision", "hw", "hardware", "source", "sources", "electrical", "electricals",
+  "3d", "d", "assembly", "board", "boards", "pdf", "r", "v", "rev", "revision", "hw", "hardware", "source", "sources", "electrical", "electricals",
+  "downloads", "download", "content", "docs", "files", "assets", "static", "resources", "mechanicals", "products", "product",
 ]);
 /** Component-library folders inside design repositories (ITC: parts, components, 3dmodels, footprints, packages3d, templates). */
 export const LIBRARY_FOLDER = /(?:^|\/)(?:parts|components|3d[\s_-]?models|footprints|packages3d|templates|libraries|libs?|[^/]*\.pretty)\//iu;
@@ -676,9 +677,11 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
   const makeAsset = (locator: string, kind: AssetKind, parent: string, label: string, verified: boolean, pageCoverage: number, justification: string, approveHost: string | null): CrawlAsset => {
     const own = coverageOf(assetText(locator, label));
     const compat = variantCompatibility(input.variant, `${decodedPath(locator)} ${label}`);
-    const words = [...fileNameWords(locator), ...alnumTokens(label).filter((word) => ACCESSORY_WORDS.has(word))];
+    // Folder names describe the resource as much as file names ("uno-rev3-smd/…/A000073-cad-files.zip").
+    const pathWords = [...alnumTokens(decodedPath(locator).split("/").slice(-4, -1).join(" ")), ...fileNameWords(locator)];
+    const words = [...pathWords, ...alnumTokens(label).filter((word) => ACCESSORY_WORDS.has(word))];
     const accessory = words.some((word) => ACCESSORY_WORDS.has(word) && !identityWords.has(word));
-    const extraWords = new Set(fileNameWords(locator).filter((word) => !identityWords.has(word) && !FORMAT_WORDS.has(word) && !/^\d+$/u.test(word))).size;
+    const extraWords = new Set(pathWords.filter((word) => !identityWords.has(word) && !FORMAT_WORDS.has(word) && !/^\d+$/u.test(word) && word.length > 1)).size;
     return {
       locator, kind, resourceKind: assetResourceKind(kind) ?? "other", parent, label, justification, approveHost,
       // A verified product page vouches for its own downloads, but a name-matching asset still outranks a nondescript one.

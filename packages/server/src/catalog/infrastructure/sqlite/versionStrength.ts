@@ -6,12 +6,15 @@ import type { SqliteExecutorPort } from "../../ports";
  */
 export interface VersionStrength {
   readonly geometry: 0 | 1 | 2;
+  /** Component bodies with volume (library packages, documented volumes, design models) recorded at publication; 0 when unknown. */
+  readonly bodies?: number;
   readonly richness: number;
   readonly publishedAt: string;
 }
 
 export function compareStrength(left: VersionStrength, right: VersionStrength): number {
   if (left.geometry !== right.geometry) return left.geometry - right.geometry;
+  if ((left.bodies ?? 0) !== (right.bodies ?? 0)) return (left.bodies ?? 0) - (right.bodies ?? 0);
   if (left.richness !== right.richness) return left.richness - right.richness;
   return left.publishedAt < right.publishedAt ? -1 : left.publishedAt > right.publishedAt ? 1 : 0;
 }
@@ -37,6 +40,17 @@ export function viewerStrength(viewerJson: string, publishedAt: string): Version
     richness: arrayLength(viewer.components) + arrayLength(viewer.cards),
     publishedAt,
   };
+}
+
+/** `component_bodies` recorded in the publication gate report, or 0. */
+function gateBodies(gateReportJson: unknown): number {
+  if (typeof gateReportJson !== "string") return 0;
+  try {
+    const value = (JSON.parse(gateReportJson) as { component_bodies?: unknown }).component_bodies;
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
 }
 
 function count(executor: SqliteExecutorPort, sql: string, id: string): number {
@@ -70,12 +84,12 @@ export function strengthOfVersion(
   publishedAt: string,
 ): VersionStrength {
   const snapshot = executor.prepare(`
-    SELECT viewer_json FROM catalog_publication_snapshots
+    SELECT viewer_json, gate_report_json FROM catalog_publication_snapshots
      WHERE catalog_entry_id = ? AND analysis_version_id = ? ORDER BY locale = 'es' DESC LIMIT 1
   `).get([catalogEntryId, analysisVersionId]);
   if (typeof snapshot?.viewer_json === "string") {
     const fromViewer = viewerStrength(snapshot.viewer_json, publishedAt);
-    if (fromViewer !== null) return fromViewer;
+    if (fromViewer !== null) return { ...fromViewer, bodies: gateBodies(snapshot.gate_report_json) };
   }
   return persistedStrength(executor, analysisVersionId, publishedAt);
 }

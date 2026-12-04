@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import {
   PRESENTATION_SCHEMA_VERSION,
@@ -11,7 +11,7 @@ import {
   type ViewerPresentation,
 } from "@btc/shared";
 import type { SqliteConnectionPort } from "../../ports";
-import type { EcadDesignPlan } from "../../infrastructure/ecad";
+import { ALTIUM_NATIVE_GEOMETRY_SCRIPT, ecadScriptPath, type EcadDesignPlan } from "../../infrastructure/ecad";
 import { ArtifactMetadataRepository, ProvenanceRepository } from "../../infrastructure/sqlite";
 import type { ArtifactLifecycleCoordinator } from "../artifactLifecycleCoordinator";
 import { buildPythonOcpConverterArguments } from "../groupedRealCycleSupport";
@@ -121,7 +121,8 @@ const MarkingsReport = z.object({
 }).passthrough();
 const SourceEvidence = z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/u), bytes: z.number(), member: z.string().nullable() }).passthrough();
 const SurfacesReport = z.object({
-  registration: z.object({ status: z.string(), reason: z.string().optional(), policy: z.string().optional() }).passthrough(),
+  // ITC writes `reason: null` (and may write `policy: null`) for a verified registration.
+  registration: z.object({ status: z.string(), reason: z.string().nullable().optional(), policy: z.string().nullable().optional() }).passthrough(),
   files: z.array(z.object({
     file: z.string(), sha256: z.string(), bytes: z.number(), corners: Corners, normal: Vec3,
     side: z.enum(["top", "bottom"]), kind: z.enum(["silk", "contacts"]),
@@ -329,6 +330,15 @@ export class PresentationPostprocessStage {
       await writeFile(source, file.bytes);
     }
     const read = join(dir, "read");
+    if (design.format === "altium") {
+      // ITC enrichCAD: the registration scripts read the native PcbDoc records from a one-PcbDoc ZIP
+      // (ecad-geometry.py). The delivered reader rejects curved Altium outlines.
+      const started = Date.now();
+      const result = await runProcess(this.o.runtime, [ecadScriptPath(join(this.o.runtime.vendorRoot, "board-library"), ALTIUM_NATIVE_GEOMETRY_SCRIPT), source, join(this.o.runtime.vendorRoot, "board-library"), read], { cwd: join(dir, "w"), timeoutMs: DEFAULT_TIMEOUT_MS, signal });
+      steps.push({ script: "packages/server/scripts/ecad/altium-native-geometry.py", sha256: null, duration_ms: Date.now() - started, outcome: result.exitCode === 0 ? "ok" : "failed" });
+      if (result.exitCode !== 0) throw new ItcVisualError("altium_native_read_failed", result.stderr.trim().split(/\r?\n/u).at(-1)?.slice(0, 280) ?? "Altium read failed");
+      return join(read, "design.zip");
+    }
     await runVendoredScript(this.o.runtime, "board-library/ecad-readers/common.py", [source, read], steps, { cwd: join(dir, "w"), timeoutMs: DEFAULT_TIMEOUT_MS, signal });
     return join(read, "ecad.json");
   }
@@ -344,9 +354,12 @@ export class PresentationPostprocessStage {
       try {
         const dir = join(work, `design-${index}`);
         const ecadJson = await this.readDesign(design, dir, steps, input.signal);
-        const normalized = await readOutputJson(ecadJson, z.object({ geometry: z.object({ bodies: z.array(z.unknown()).optional() }).passthrough() }).passthrough());
+        // Altium: the ZIP is read natively by the vendored scripts; its body count comes from the wrapper's geometry.json.
+        const bodies = ecadJson.endsWith(".zip")
+          ? (await readOutputJson(join(dirname(ecadJson), "geometry.json"), z.object({ bodies: z.array(z.unknown()).optional() }).passthrough())).bodies?.length ?? 0
+          : (await readOutputJson(ecadJson, z.object({ geometry: z.object({ bodies: z.array(z.unknown()).optional() }).passthrough() }).passthrough())).geometry.bodies?.length ?? 0;
         // ITC: a normalized export without independent package bodies cannot be registered to a CAD frame.
-        if ((normalized.geometry.bodies?.length ?? 0) === 0) { record.outcome = "no_independent_package_body_extents"; continue; }
+        if (bodies === 0) { record.outcome = "no_independent_package_body_extents"; continue; }
         const images = join(dir, "images.json");
         await writeFile(images, "[]");
         const out = join(dir, "surfaces");

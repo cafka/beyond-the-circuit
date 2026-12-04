@@ -41,7 +41,7 @@ async function main(): Promise<void> {
     const pipeline = runtime.pipeline;
     if (pipeline === null) throw new Error("Catalog pipeline is unavailable");
     const analyses = new AnalysisRepository(runtime.connection);
-    let cursor = analysisId ?? new CatalogRepository(runtime.connection).getEntry(entryId!)?.active_analysis_version_id ?? null;
+    let cursor: string | null = analysisId ?? new CatalogRepository(runtime.connection).getEntry(entryId!)?.active_analysis_version_id ?? null;
     if (cursor === null) throw new Error(`No analysis found for ${entryId ?? analysisId}`);
     // Successor versions (presentation refinements) point back to the analysis that holds the identification.
     let payload: unknown = null;
@@ -53,7 +53,8 @@ async function main(): Promise<void> {
       cursor = aggregate.analysis.predecessor_id;
     }
     if (payload === null) throw new Error("The stored identification result was not found in the analysis chain");
-    const started = pipeline.start(payload, `retry-discovery-${Date.now()}`, { forceFresh: true });
+    // --allow-reuse reproduces the photo flow (catalog match first); the default forces a fresh documentary run.
+    const started = pipeline.start(payload, `retry-discovery-${Date.now()}`, { forceFresh: !args.includes("--allow-reuse") });
     console.error(`retrying with stored identification of ${source} as analysis ${started.analysisId} (job ${started.jobId}); no AI call is made`);
     const result = await started.done;
     const summary = pipeline.summary(started.analysisId);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { gltfNodeIndexReference } from "@btc/shared";
 import {
   ECAD_MODEL_SCHEMA_VERSION,
   EcadModelSchema,
@@ -304,8 +305,12 @@ export function selectRegistrationBindings(
     if (designatorCount.get(designator) !== 1) { skipped.push({ designator, reason: "duplicate_designator" }); continue; }
     const indexes = binding.nodes ?? (binding.node === undefined ? [] : [binding.node]);
     if (indexes.length !== 1) { skipped.push({ designator, reason: "binding_spans_several_nodes" }); continue; }
-    const name = targetNodeNames[indexes[0]!] ?? null;
-    if (name === null || nameCount.get(name) !== 1) { skipped.push({ designator, reason: "target_node_name_missing_or_shared" }); continue; }
+    const nodeIndex = indexes[0]!;
+    if (nodeIndex >= targetNodeNames.length) { skipped.push({ designator, reason: "target_node_missing" }); continue; }
+    const own = targetNodeNames[nodeIndex] ?? null;
+    // CAD exports often reuse one name for many parts ("0402"); the registration identifies the exact node, so a shared
+    // or missing name is addressed by its glTF node index instead of being dropped.
+    const name = own !== null && nameCount.get(own) === 1 ? own : gltfNodeIndexReference(nodeIndex);
     if (usedNodes.has(name)) { skipped.push({ designator, reason: "target_node_already_bound" }); continue; }
     usedNodes.add(name);
     bound.push({ designator, componentIndex: binding.component, nodeName: name, errorMm: binding.errorMm, basis: binding.basis ?? "registered_ecad_body_bounds" });
