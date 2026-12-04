@@ -2,6 +2,9 @@
 node_modules/
 .tools/
 
+# Biblioteca interactiva sincronizada (contenido de terceros sin licencia de redistribución; solo uso local)
+.local/
+
 # Generados
 dist/
 build/

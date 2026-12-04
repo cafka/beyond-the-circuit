@@ -4,9 +4,11 @@ import { CatalogEntryParamsSchema, CatalogVersionQuerySchema } from "@btc/shared
 import { App, type AppProps } from "./App";
 import { Icon } from "./components/Icons";
 import { BoardCatalogView, type CatalogApiClient } from "./catalog";
+import { LibraryPage } from "./library/LibraryPage";
 
 export type ApplicationRoute =
   | { readonly kind: "home" }
+  | { readonly kind: "library"; readonly bookId: string | null; readonly fromCatalogEntryId: string | null }
   | {
       readonly kind: "catalog";
       readonly catalogEntryId: string | null;
@@ -26,6 +28,10 @@ function decodedPathIdentifier(pathname: string): string | null | undefined {
 
 /** Parses only local catalog identifiers. It never accepts an API URL or evidence payload. */
 export function parseApplicationRoute(pathname: string, search: string): ApplicationRoute {
+  if (pathname === "/library" || pathname === "/library/") {
+    const query = new URLSearchParams(search);
+    return { kind: "library", bookId: query.get("book"), fromCatalogEntryId: query.get("from") };
+  }
   if (pathname !== "/catalog" && pathname !== "/catalog/" && !pathname.startsWith("/catalog/")) {
     return { kind: "home" };
   }
@@ -166,6 +172,7 @@ export function ApplicationRouter({
 }: ApplicationRouterProps) {
   const route = useMemo(() => parseApplicationRoute(pathname, search), [pathname, search]);
   if (route.kind === "home") return <App {...(appProps ?? {})} />;
+  if (route.kind === "library") return <LibraryPage bookId={route.bookId} fromCatalogEntryId={route.fromCatalogEntryId} />;
   return (
     <CatalogRoutePage
       catalogEntryId={route.catalogEntryId}

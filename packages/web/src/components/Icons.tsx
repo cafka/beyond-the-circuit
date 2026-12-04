@@ -4,7 +4,7 @@
  */
 import type { ReactNode } from "react";
 
-export type IconName = "chip" | "camera" | "arrow" | "book" | "grid" | "back" | "home" | "close" | "plus" | "info";
+export type IconName = "chip" | "camera" | "arrow" | "book" | "grid" | "back" | "home" | "close" | "plus" | "info" | "flask";
 
 const PATHS: Record<IconName, ReactNode> = {
   chip: (
@@ -38,6 +38,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 11v6m0-10v.1" />
+    </>
+  ),
+  /** Interactive book (experiments) available for this board. */
+  flask: (
+    <>
+      <path d="M9 3h6M10 3v6.2L4.6 18.4A2 2 0 0 0 6.3 21.5h11.4a2 2 0 0 0 1.7-3.1L14 9.2V3" />
+      <path d="M7.2 15h9.6" />
     </>
   ),
 };

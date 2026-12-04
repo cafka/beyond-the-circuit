@@ -133,6 +133,14 @@ export interface BuildEcadModelInput {
   /** Unique GLB node by designator, from the wrapped GLB. */
   readonly nodeByDesignator: ReadonlyMap<string, { readonly nodeName: string; readonly face: "front" | "rear" }>;
   readonly surfaceArtwork: "applied" | "pending" | "missing";
+  /** Native KiCad route: designators whose own referenced 3D model was exported. */
+  readonly nativeModels?: ReadonlySet<string>;
+  /** physical-recovery.py bodies (documented dimensions) and pending count. */
+  readonly physical?: {
+    readonly bodies: ReadonlyArray<{ readonly designator: string; readonly heightMm: number | null; readonly basis: string }>;
+    readonly pending: number;
+  } | null;
+  readonly nativeExport?: { readonly kicadVersion: string; readonly layersExported: boolean; readonly modelsAvailable: number; readonly modelsReferenced: number } | null;
 }
 
 export function buildEcadModel(input: BuildEcadModelInput): EcadModel {
@@ -151,6 +159,7 @@ export function buildEcadModel(input: BuildEcadModelInput): EcadModel {
   }
   const regionByIndex = new Map((input.regions?.components ?? []).map((row) => [row.component, row] as const));
   const libraryDesignators = new Set((input.assembly?.components ?? []).filter((row) => row.status === "assembled").map((row) => row.designator));
+  const physicalByDesignator = new Map((input.physical?.bodies ?? []).map((body) => [body.designator, body] as const));
 
   const components: EcadComponent[] = [];
   let withoutFace = 0;
@@ -166,9 +175,14 @@ export function buildEcadModel(input: BuildEcadModelInput): EcadModel {
     const region = regionByIndex.get(source.index);
     const mapped = input.nodeByDesignator.get(designator);
     const library = libraryDesignators.has(designator);
-    const volumeHeight = region?.status === "simplified_volume" ? region.dimensionEvidence?.heightMm ?? null : null;
+    const physical = physicalByDesignator.get(designator);
+    const sourceModel = input.nativeModels?.has(designator) === true;
+    // physical-recovery replaces a flat region with a documented-dimension body; it takes precedence over the region.
+    const volumeHeight = physical !== undefined ? physical.heightMm
+      : region?.status === "simplified_volume" ? region.dimensionEvidence?.heightMm ?? null : null;
     const representation = library ? "library_compatible_package" as const
-      : region?.status === "simplified_volume" ? "documented_volume" as const
+      : physical !== undefined || region?.status === "simplified_volume" ? "documented_volume" as const
+      : sourceModel ? "source_model" as const
       : region?.status === "flat_selectable_region" ? "flat_selectable_evidence" as const
       : null;
     components.push({
@@ -187,7 +201,9 @@ export function buildEcadModel(input: BuildEcadModelInput): EcadModel {
       body_height_mm: volumeHeight !== null && volumeHeight > 0 ? volumeHeight : null,
       representation,
       height_basis: library ? "library_package_representative_not_measured"
+        : physical !== undefined ? physical.basis
         : region?.status === "simplified_volume" ? region.dimensionEvidence?.heightBasis ?? null
+        : sourceModel ? "design_referenced_3d_model_not_measured"
         : region?.status === "flat_selectable_region" ? "unknown_flat_contour" : null,
     });
   }
@@ -198,7 +214,7 @@ export function buildEcadModel(input: BuildEcadModelInput): EcadModel {
   for (const text of base?.limitations ?? []) if (!geometry.omissions.includes(text)) warnings.push({ code: "base_limitation", detail: text.slice(0, 300) });
 
   const pending = (input.regions?.components ?? [])
-    .filter((row) => row.status === "pending")
+    .filter((row) => row.status === "pending" && !physicalByDesignator.has(row.designator ?? ""))
     .slice(0, 200)
     .map((row) => ({ designator: row.designator ?? null, reason: (row.reason ?? "pending").slice(0, 120) }));
   const unsupported: string[] = [];
@@ -233,6 +249,15 @@ export function buildEcadModel(input: BuildEcadModelInput): EcadModel {
       documented_volumes: components.filter((component) => component.representation === "documented_volume").length,
       flat_regions: components.filter((component) => component.representation === "flat_selectable_evidence").length,
       library_bodies: components.filter((component) => component.representation === "library_compatible_package").length,
+      source_models: components.filter((component) => component.representation === "source_model").length,
+      native_export: input.nativeExport == null ? null : {
+        kicad_version: input.nativeExport.kicadVersion,
+        layers_exported: input.nativeExport.layersExported,
+        models_available: input.nativeExport.modelsAvailable,
+        models_referenced: input.nativeExport.modelsReferenced,
+        documented_volumes_from_dimensions: input.physical?.bodies.length ?? 0,
+        documented_volume_pending: input.physical?.pending ?? 0,
+      },
       pending,
       surface_artwork: input.surfaceArtwork,
       local_library: input.local === null ? "not_run" : `${input.local.status ?? "unknown"}${input.local.reason === undefined ? "" : `:${input.local.reason}`}`,

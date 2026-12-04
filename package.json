@@ -20,7 +20,8 @@
     "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @btc/server\" \"npm run dev -w @btc/web\"",
     "dev:real": "node scripts/dev-real.mjs",
     "e2e": "npm run build -w @btc/web && npm run e2e -w @btc/web",
-    "ledger:init": "npm run ledger:init -w @btc/server --"
+    "ledger:init": "npm run ledger:init -w @btc/server --",
+    "library:sync": "node scripts/sync-library.mjs"
   },
   "devDependencies": {
     "concurrently": "^10.1.0"

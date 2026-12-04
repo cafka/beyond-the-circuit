@@ -13,6 +13,7 @@ import { CoverageNotice } from "./CoverageNotice";
 import { EducationalCardView } from "./EducationalCardView";
 import { EvidencePanel } from "./EvidencePanel";
 import { ThreeJSViewer } from "./ThreeJSViewer";
+import { compatibleBook, libraryHref, loadLibrary, type LibraryInfo } from "../library/library";
 
 export type CatalogPanelState =
   | { readonly kind: "closed" }
@@ -296,6 +297,8 @@ const LABELS = {
     back: "Volver",
     loadErrorHelp: "Revisá tu conexión e intentá de nuevo.",
     blockedHelp: "Este catálogo todavía no está disponible para visualizar.",
+    openBook: "Abrir el libro interactivo",
+    chapters: "capítulos",
   },
   en: {
     title: "Board catalog",
@@ -334,6 +337,8 @@ const LABELS = {
     back: "Back",
     loadErrorHelp: "Check your connection and try again.",
     blockedHelp: "This catalog is not available to view yet.",
+    openBook: "Open the interactive book",
+    chapters: "chapters",
   },
 } as const;
 
@@ -355,6 +360,14 @@ export function BoardCatalogView({
   const [focusedComponentId, setFocusedComponentId] = useState<string | null>(null);
   const labels = LABELS[state.locale];
   const debug = useMemo(debugEnabled, []);
+  const [library, setLibrary] = useState<LibraryInfo | null>(null);
+  useEffect(() => { void loadLibrary().then(setLibrary); }, []);
+  // Interactive book for this exact board (compatibility registry of config/library.json).
+  const book = useMemo(() => {
+    const applicability = state.catalog?.catalog_entry.applicability;
+    if (library === null || !library.available || applicability === undefined) return null;
+    return compatibleBook(library.books, { manufacturer: applicability.manufacturer ?? null, commercial_model: applicability.commercial_model ?? null });
+  }, [library, state.catalog]);
 
   useEffect(() => {
     const components = state.viewer?.viewer.components ?? [];
@@ -476,6 +489,16 @@ export function BoardCatalogView({
           </span>
         </div>
         <div className="bc-header-controls">
+        {book !== null && (
+          <a
+            className="icon-button bc-book-link"
+            href={libraryHref(book.id, catalogEntryId)}
+            aria-label={`${labels.openBook}: ${book.model} (${book.chapters} ${labels.chapters})`}
+            title={`${labels.openBook}: ${book.model}`}
+          >
+            <Icon name="flask" />
+          </a>
+        )}
         {debug && (
         <label>
           {labels.version}

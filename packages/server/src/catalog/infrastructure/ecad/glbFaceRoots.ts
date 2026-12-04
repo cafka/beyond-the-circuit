@@ -132,12 +132,19 @@ export function hoistNamedComponents(bytes: Uint8Array, designators: ReadonlySet
   };
   const hoisted: string[] = [];
   const targets: number[] = [];
+  let tagged = false;
   for (const designator of designators) {
     const found = byName.get(designator) ?? [];
     if (found.length !== 1) continue;
     const index = found[0]!;
-    // Already a scene root, or nested inside another designator node (lifted with it).
-    if (!parent.has(index) || nodes[index]!.extras?.designator !== undefined) continue;
+    if (nodes[index]!.extras?.designator !== undefined) continue;
+    // A component that already is a scene root keeps its place and transform; it only gets its designator tag.
+    if (!parent.has(index)) {
+      nodes[index]!.extras = { ...(nodes[index]!.extras ?? {}), designator };
+      hoisted.push(designator);
+      tagged = true;
+      continue;
+    }
     let nested = false;
     for (let up = parent.get(index); up !== undefined; up = parent.get(up)) if (typeof nodes[up]?.name === "string" && designators.has(nodes[up]!.name!)) nested = true;
     if (!nested) targets.push(index);
@@ -154,7 +161,7 @@ export function hoistNamedComponents(bytes: Uint8Array, designators: ReadonlySet
     scene.nodes.push(index);
     hoisted.push(node.name!);
   }
-  if (hoisted.length === 0) return { glb: bytes, hoisted };
+  if (targets.length === 0 && !tagged) return { glb: bytes, hoisted };
   return { glb: serializeGlb(parsed), hoisted };
 }
 

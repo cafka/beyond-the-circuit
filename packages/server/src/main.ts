@@ -54,6 +54,7 @@ try {
     escenarios: arranque.escenarios,
     catalog,
     webDist: resolve(raiz, "packages/web/dist"),
+    libraryRoot: raiz,
     logger: true,
   });
 } catch (e) {

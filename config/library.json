@@ -1,0 +1,43 @@
+{
+  "url": "/library-assets/e4df4ad8f51ec8801f158550d7038781cb3c70c1-cover-entry-v1/index.html",
+  "repository": "cafka/interactive-electronics-books",
+  "verifiedCommit": "e4df4ad8f51ec8801f158550d7038781cb3c70c1",
+  "sourceRepository": "cafka/raspberry-pi-interactive-book",
+  "sourceCommit": "e038d667017139122feba32d4e88e72d01244248",
+  "languageSupport": [
+    "en"
+  ],
+  "themeControl": false,
+  "license": "Own code and text: no license chosen; link/embed only, no redistribution",
+  "books": [
+    {
+      "id": "raspberry-pi",
+      "manufacturer": "Raspberry Pi",
+      "model": "Raspberry Pi 5",
+      "chapters": 4,
+      "compatibility": "exact_board_and_40_pin_BCM_mapping",
+      "pinoutSource": "https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio"
+    },
+    {
+      "id": "esp32",
+      "manufacturer": "Espressif",
+      "model": "ESP32-DevKitC V4",
+      "module": "ESP32-WROOM-32E",
+      "chapters": 3,
+      "compatibility": "not_Arduino_Nano_ESP32",
+      "pinoutSource": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html"
+    },
+    {
+      "id": "coral",
+      "manufacturer": "Coral",
+      "manufacturerAliases": ["Google"],
+      "model": "Dev Board Micro",
+      "chapters": 3,
+      "compatibility": "exact_board_coral_dev_board_micro",
+      "identitySource": "https://github.com/cafka/interactive-electronics-books/blob/e4df4ad8f51ec8801f158550d7038781cb3c70c1/src/books/coral/index.js"
+    }
+  ],
+  "externalUrl": "https://cafka.github.io/interactive-electronics-books/",
+  "localPatch": "patches/library-entry-cover/manifest.json",
+  "engineCommit": "e4df4ad8f51ec8801f158550d7038781cb3c70c1"
+}

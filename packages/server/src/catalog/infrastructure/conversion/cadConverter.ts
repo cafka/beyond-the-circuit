@@ -20,7 +20,7 @@ import type {
   CadConverter,
   SqliteConnectionPort,
 } from "../../ports";
-import { ProvenanceRepository, SourceRepository } from "../sqlite";
+import { ArtifactMetadataRepository, ProvenanceRepository, SourceRepository } from "../sqlite";
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -436,6 +436,7 @@ abstract class ArtifactBackedCadConverter implements CadConverter {
   protected readonly diagnosticBytes: number;
   private readonly provenance: ProvenanceRepository;
   private readonly sources: SourceRepository;
+  private readonly artifacts: ArtifactMetadataRepository;
 
   protected constructor(protected readonly common: CommonConverterOptions) {
     this.clock = common.clock ?? new SystemConversionClock();
@@ -443,6 +444,7 @@ abstract class ArtifactBackedCadConverter implements CadConverter {
     validatePositiveLimit(this.diagnosticBytes, "diagnosticBytes");
     this.provenance = new ProvenanceRepository(common.connection);
     this.sources = new SourceRepository(common.connection);
+    this.artifacts = new ArtifactMetadataRepository(common.connection);
   }
 
   async convert(request: CadConversionRequest, signal: AbortSignal): Promise<CadConversionResult> {
@@ -654,12 +656,48 @@ abstract class ArtifactBackedCadConverter implements CadConverter {
     }
     const attempts = sources.flatMap((source) => source === null ? [] : this.sources.listAttempts(source.id));
       const selected = attempts.filter((attempt) => attemptIds.has(attempt.id));
-    if (selected.length !== attemptIds.size || !selected.some((attempt) => attempt.artifact_id === input.id)) {
+    if (selected.length !== attemptIds.size
+        || !(selected.some((attempt) => attempt.artifact_id === input.id) || this.derivedFromRetrieval(request, input, selected, sourceIds))) {
       throw new ConversionFailure(
         "validation_failed", "invalid_request", "Conversion retrieval provenance does not identify the stored CAD input", false,
       );
     }
     return sources.flatMap((source) => source === null ? [] : [source.locator]);
+  }
+
+  /**
+   * A CAD input extracted from a retrieved official archive (STEP member of a ZIP). Accepted only when a `cad_input`
+   * link of this analysis points to a provenance record of this analysis that names one of the requested sources
+   * and retrieval attempts, lists the retrieved archive and the input with their stored checksums, and has a
+   * transformation from the archive checksum to the input checksum.
+   */
+  private derivedFromRetrieval(
+    request: CadConversionRequest,
+    input: ArtifactRecord,
+    attempts: ReadonlyArray<{ readonly id: string; readonly artifact_id: string | null }>,
+    sourceIds: readonly string[],
+  ): boolean {
+    const links = this.common.connection.prepare(
+      "SELECT provenance_id FROM artifact_links WHERE artifact_id = ? AND analysis_version_id = ? AND role = 'cad_input'",
+    ).all([input.id, request.analysisVersionId]);
+    for (const link of links) {
+      if (typeof link.provenance_id !== "string") continue;
+      const record = this.provenance.getById(link.provenance_id);
+      if (record === null || record.analysis_version_id !== request.analysisVersionId) continue;
+      if (!record.artifact_ids.includes(input.id) || !record.artifact_checksums.includes(input.sha256)) continue;
+      if (!record.source_ids.some((id) => sourceIds.includes(id))) continue;
+      for (const attempt of attempts) {
+        if (attempt.artifact_id === null || !record.resource_attempt_ids.includes(attempt.id) || !record.artifact_ids.includes(attempt.artifact_id)) continue;
+        const archive = this.artifacts.getById(attempt.artifact_id);
+        const archiveState = (archive as { readonly state?: unknown } | null)?.state;
+        if (archive === null || (archiveState !== undefined && archiveState !== "active") || !record.artifact_checksums.includes(archive.sha256)) continue;
+        if (record.transformations.some((transformation) => transformation.output_checksum === input.sha256
+            && transformation.input_checksums.includes(archive.sha256))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private operationFingerprint(

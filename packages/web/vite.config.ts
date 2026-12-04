@@ -6,7 +6,7 @@ export default defineConfig({
   server: {
     port: 5173,
     // En desarrollo, el frontend llama al backend local; la clave nunca llega al navegador.
-    proxy: { "/api": "http://127.0.0.1:3000" },
+    proxy: { "/api": "http://127.0.0.1:3000", "/library-assets": "http://127.0.0.1:3000" },
   },
   build: { outDir: "dist", emptyOutDir: true },
 });

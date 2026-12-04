@@ -32,6 +32,7 @@ import {
 } from "./api";
 import { PartialGeometryBuilder } from "./domain";
 import { GenericCatalogPipeline } from "./application/genericCatalogPipeline";
+import { THREE_COMPATIBLE_GLB_EXTENSIONS } from "./application/glbValidator";
 import { buildPythonOcpConverterArguments } from "./application/groupedRealCycleSupport";
 import { IsolatedProcessCadConverter } from "./infrastructure/conversion/cadConverter";
 import { detectPythonOcpRuntime } from "./infrastructure/conversion/pythonOcpRuntime";
@@ -438,7 +439,7 @@ export async function createCatalogRuntime(options: CreateCatalogRuntimeOptions)
           maxImages: 4_096,
           maxDimensionMm: 10_000,
         },
-        allowedExtensions: [],
+        allowedExtensions: [...THREE_COMPATIBLE_GLB_EXTENSIONS],
         maxDiagnostics: 100,
         maxDiagnosticBytes: 1_000,
       }),

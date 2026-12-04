@@ -21,7 +21,8 @@ export const EcadComponentSchema = z.object({
   node_name: z.string().nullable(),
   /** Set only when the source ECAD documents an extruded body; never inferred. */
   body_height_mm: nullableNumber,
-  representation: z.enum(["documented_volume", "flat_selectable_evidence", "library_compatible_package"]).nullable(),
+  /** `source_model`: 3D model referenced by the design itself (archive or KiCad library), exported natively by KiCad. */
+  representation: z.enum(["documented_volume", "flat_selectable_evidence", "library_compatible_package", "source_model"]).nullable(),
   height_basis: z.string().nullable(),
 });
 export type EcadComponent = z.infer<typeof EcadComponentSchema>;
@@ -54,6 +55,17 @@ export const EcadModelSchema = z.object({
     documented_volumes: z.number().int().nonnegative(),
     flat_regions: z.number().int().nonnegative(),
     library_bodies: z.number().int().nonnegative(),
+    /** Components whose own referenced 3D model was exported by KiCad. */
+    source_models: z.number().int().nonnegative().default(0),
+    /** Native KiCad export outcome; null on the ITC reader route. */
+    native_export: z.object({
+      kicad_version: z.string(),
+      layers_exported: z.boolean(),
+      models_available: z.number().int().nonnegative(),
+      models_referenced: z.number().int().nonnegative(),
+      documented_volumes_from_dimensions: z.number().int().nonnegative(),
+      documented_volume_pending: z.number().int().nonnegative(),
+    }).nullable().default(null),
     pending: z.array(z.object({ designator: z.string().nullable(), reason: z.string() })).max(200),
     surface_artwork: z.enum(["applied", "pending", "missing"]),
     local_library: z.string(),

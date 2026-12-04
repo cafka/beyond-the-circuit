@@ -1172,11 +1172,18 @@ export class GenericCatalogPipeline {
   private async convertCad(ctx: OrchestrationContext, signal: AbortSignal): Promise<CadConversionStageOutcome> {
     const state = this.state(ctx);
     const step = state.step;
-    const fail = (code: string, message: string): CadConversionStageOutcome => ({
-      ...EMPTY_OUTCOME(`cad-conversion:${ctx.analysisVersionId}`, [{ code, message }], true),
-      next: "fallback",
-      cadStatus: "conversion_failed",
-    });
+    const fail = (code: string, message: string): CadConversionStageOutcome => {
+      // The original converter code and message stay visible through the fallback and the final diagnosis.
+      state.metrics.cad_conversion_failure = {
+        code, message: message.slice(0, 500),
+        input_artifact_id: state.step?.artifactId ?? null, source: state.step?.source.locator ?? null,
+      };
+      return {
+        ...EMPTY_OUTCOME(`cad-conversion:${ctx.analysisVersionId}`, [{ code, message }], true),
+        next: "fallback",
+        cadStatus: "conversion_failed",
+      };
+    };
     if (step === null) return fail("no_step_input", "No STEP input is available");
     const { id: converterId, version: converterVersion } = this.o.converterIdentity;
 
@@ -1221,7 +1228,7 @@ export class GenericCatalogPipeline {
     const ids = { outputArtifactId: `art-glb-${suffix}`, provenanceId: `prov-glb-${suffix}`, artifactLinkId: `lnk-glb-${suffix}` };
     const started = Date.now();
     const conversion = await this.o.cadConverter.convert({
-      schemaVersion: "1.0", analysisVersionId: ctx.analysisVersionId, operationId: `${ctx.analysisVersionId}:convert:${suffix}`,
+      schemaVersion: "1.0", analysisVersionId: ctx.analysisVersionId, operationId: `${ctx.analysisVersionId}-convert-${suffix}`,
       correlationId: ctx.correlationId, input: { artifactId: step.artifactId, sha256: step.sha256, format: "step" },
       parameters: { version: "2.0", values: {} }, limits: this.limits, authorization: null,
       provenance: { sourceIds: [step.source.id], resourceAttemptIds: [step.attemptId] }, ...ids,
@@ -1255,7 +1262,11 @@ export class GenericCatalogPipeline {
       documentedSubstrate: substrate === null ? null : substrate.dims,
       photo: null,
     });
-    state.routeSkips = [...decision.skipped];
+    // A retrieved STEP that failed to convert is reported with its converter failure, not as "not retrieved".
+    const conversionFailure = state.metrics.cad_conversion_failure as { code?: unknown; message?: unknown } | undefined;
+    state.routeSkips = decision.skipped.map((item) => item.route === "official_step" && state.step !== null
+      ? { route: item.route, reason: `official_step_conversion_failed:${String(conversionFailure?.code ?? "unknown")}: ${String(conversionFailure?.message ?? "").slice(0, 300)}` }
+      : item);
     if (this.o.ecadBuilder === undefined && plans.length > 0) {
       warnings.push({ code: "ecad_runtime_unavailable", message: this.o.ecadUnavailableReason ?? "The Python ECAD runtime is not available." });
     }
@@ -1367,7 +1378,13 @@ export class GenericCatalogPipeline {
   }
 
   /** Native ECAD route: KiCad, EAGLE XML or Gerber/Excellon from retrieved official files. Tries each candidate until one builds. */
-  private async buildEcadRoute(ctx: OrchestrationContext, state: RunState, signal: AbortSignal, warnings: { code: string; message: string }[]): Promise<boolean> {
+  private async buildEcadRoute(
+    ctx: OrchestrationContext,
+    state: RunState,
+    signal: AbortSignal,
+    warnings: { code: string; message: string }[],
+    options: { readonly skipNative?: boolean } = {},
+  ): Promise<boolean> {
     const builder = this.o.ecadBuilder;
     if (builder === undefined) return false;
     for (const candidate of state.ecadCandidates) {
@@ -1382,7 +1399,7 @@ export class GenericCatalogPipeline {
           warnings.push({ code: "ecad_member_extraction_failed", message: error instanceof Error ? error.message : "ECAD archive could not be read" });
           continue;
         }
-        const built = await builder.build({ format: plan.format, files, mainFile: plan.mainFile }, signal);
+        const built = await builder.build({ format: plan.format, files, mainFile: plan.mainFile }, signal, options);
         if (!built.ok) {
           warnings.push({ code: `ecad_${built.code}`, message: `${plan.format}: ${built.message}` });
           if (built.code === "missing_dependency") return false;
@@ -1462,7 +1479,7 @@ export class GenericCatalogPipeline {
     return true;
   }
 
-  private async validateGeometry(ctx: OrchestrationContext): Promise<StageOutcome> {
+  private async validateGeometry(ctx: OrchestrationContext, allowEcadAlternative = true): Promise<StageOutcome> {
     const state = this.state(ctx);
     if (state.glb === null) return EMPTY_OUTCOME(`geometry:${ctx.analysisVersionId}`, [], true);
     const bytes = await this.readBytes(state.glb.artifactId);
@@ -1486,6 +1503,20 @@ export class GenericCatalogPipeline {
       provenance: { conversionProvenanceId: state.glb.provenanceId, mappingManifestId: manifestId, evidenceIds: [] },
     });
     if (!validation.ok) {
+      const codes = validation.diagnostics.map((item) => item.code);
+      // A rejected native KiCad export does not discard the board: rebuild it once with the ITC reader route.
+      const nativeExport = state.ecad !== null && state.ecad.model.reader.version.includes("+kicad-");
+      if (allowEcadAlternative && nativeExport) {
+        state.metrics.native_export_validation = { ok: false, diagnostics: codes.slice(0, 20) };
+        state.glb = null;
+        state.ecad = null;
+        state.route = null;
+        const warnings: { code: string; message: string }[] = [];
+        if (await this.buildEcadRoute(ctx, state, AbortSignal.timeout(900_000), warnings, { skipNative: true })) {
+          return this.validateGeometry(ctx, false);
+        }
+        state.metrics.ecad_alternative = warnings.slice(0, 10);
+      }
       state.glb = null;
       state.ecad = null;
       state.partial = null;

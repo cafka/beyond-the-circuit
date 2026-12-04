@@ -241,6 +241,8 @@ const MAX_GLB_BYTES = 256 * 1024 * 1024;
 /** ITC maxComponentResourceSearches is 12 per design; a full board references more packages. */
 const MAX_LIBRARY_MODEL_SEARCHES = 120;
 const MAX_LIBRARY_MODEL_BYTES = 64 * 1024 * 1024;
+/** Total time for official-library downloads per design; local and cached models are not counted. */
+const MAX_LIBRARY_DOWNLOAD_MS = 120_000;
 
 const nativePoint = z.array(z.number().finite()).min(2);
 /** `ecad.json` written by kicad-data.py (kicad-normalized/1); only the fields this route reads. */
@@ -263,7 +265,7 @@ const KicadDocumentSchema = z.object({
       rotation: z.number().finite().nullable().optional(),
       hole: z.number().finite().nullable().optional(),
     }).passthrough()).default([]),
-    models: z.array(z.object({ uri: z.string(), status: z.string() }).passthrough()).default([]),
+    models: z.array(z.object({ uri: z.string(), status: z.string(), designator: z.string().nullable().optional() }).passthrough()).default([]),
     outlinePrimitives: z.array(z.unknown()).default([]),
     thicknessMm: z.number().finite().nullable().optional(),
     thicknessBasis: z.string().nullable().optional(),
@@ -276,7 +278,11 @@ const PhysicalReportSchema = z.object({
   sourceSHA256: z.string(),
   outputSHA256: z.string(),
   preservedOriginalBinary: z.boolean(),
-  bodies: z.array(z.unknown()).default([]),
+  bodies: z.array(z.object({
+    designator: z.string().nullable().optional(),
+    mountingYmm: z.array(z.number().finite()).optional(),
+    evidence: z.object({ selectionMethod: z.string().optional(), heightBasis: z.string().optional() }).passthrough().optional(),
+  }).passthrough()).default([]),
   pending: z.array(z.unknown()).default([]),
 }).passthrough();
 
@@ -391,7 +397,8 @@ export class EcadBuilder {
     this.rasterizer = options.rasterizer;
   }
 
-  async build(request: EcadBuildRequest, signal?: AbortSignal): Promise<EcadBuildResult> {
+  /** `skipNative`: use only the ITC reader route (alternative when a native KiCad export was rejected). */
+  async build(request: EcadBuildRequest, signal?: AbortSignal, options: { readonly skipNative?: boolean } = {}): Promise<EcadBuildResult> {
     const started = Date.now();
     const root = await mkdtemp(join(this.options.workRoot ?? tmpdir(), "btc-itc-"));
     const ctx: RunContext = { root, signal, steps: [] };
@@ -399,7 +406,9 @@ export class EcadBuilder {
     try {
       // ITC technical-model: native KiCad import/export with the design's own and library 3D models first.
       // Any failure keeps the ITC reader route below as the alternative.
-      if (this.runtime.kicad != null && request.format !== "gerber") {
+      if (options.skipNative === true) {
+        notes.push("native_kicad_skipped: native export was rejected; ITC reader route used");
+      } else if (this.runtime.kicad != null && request.format !== "gerber") {
         try {
           const native = await this.buildNative(request, ctx, started, notes);
           if (native !== null) return native;
@@ -598,6 +607,7 @@ export class EcadBuilder {
     let local: ItcLocalReport | null = null;
     let assembly: ItcAssembly | null = null;
     let regions: ItcRegions | null = null;
+    let physicalResult: { bodies: Array<{ designator: string; heightMm: number | null; basis: string }>; pending: number } | null = null;
     await writeFile(localFile, JSON.stringify({ components: [] }));
     if (typeof thickness === "number" && thickness > 0) {
       // Compatible installed-library packages for components the export left without a body.
@@ -647,6 +657,16 @@ export class EcadBuilder {
               throw new EcadStepError("physical_checkpoint_invalid", "physical recovery checksum mismatch");
             }
             if (report.bodies.length > 0) current = physical;
+            physicalResult = {
+              bodies: report.bodies.flatMap((body) => {
+                if (typeof body.designator !== "string" || body.designator.length === 0) return [];
+                const span = body.mountingYmm;
+                const height = span !== undefined && span.length === 2 ? Math.abs(span[1]! - span[0]!) : null;
+                const basis = `documented_mechanical_dimensions:${body.evidence?.selectionMethod ?? "registry"}${body.evidence?.heightBasis === undefined ? "" : `:${body.evidence.heightBasis}`}`;
+                return [{ designator: body.designator, heightMm: height, basis: basis.slice(0, 200) }];
+              }),
+              pending: report.pending.length,
+            };
             notes.push(`documented_volumes: ${report.bodies.length}; pending ${report.pending.length}`);
           } catch (error) {
             const message = error instanceof Error ? error.message : "error";
@@ -686,6 +706,9 @@ export class EcadBuilder {
       reader: { id: ECAD_READER_ID, version },
       nodeByDesignator: new Map(wrapped.components.map((item) => [item.designator, { nodeName: item.nodeName, face: item.face }])),
       surfaceArtwork: layersExported ? "applied" : "missing",
+      nativeModels: new Set(doc.geometry.models.flatMap((item) => item.status === "available" && typeof item.designator === "string" ? [item.designator] : [])),
+      physical: physicalResult,
+      nativeExport: { kicadVersion: kicad.version, layersExported, modelsAvailable: available, modelsReferenced: doc.geometry.models.length },
     });
     for (const item of wrapped.skipped.slice(0, 20)) notes.push(`component_not_mapped: ${item.designator ?? "?"}:${item.reason}`.slice(0, 200));
     const glbSha256 = sha256Of(wrapped.glb);
@@ -706,48 +729,64 @@ export class EcadBuilder {
    */
   private async libraryModels(doc: KicadDocument, workspace: string, notes: string[]): Promise<Record<string, string>> {
     const mapping: Record<string, string> = {};
+    const wanted: Array<{ uri: string; member: string; target: string }> = [];
     const seen = new Set<string>();
-    let searches = 0;
-    let downloaded = 0;
-    let missing = 0;
     for (const model of doc.geometry.models) {
       if (model.status === "available" || seen.has(model.uri)) continue;
       seen.add(model.uri);
       const match = /^\$\{KICAD\d+_3DMODEL_DIR\}\/([^?#]+\.(?:step|stp|wrl))$/iu.exec(model.uri);
       if (match === null || match[1]!.split("/").some((part) => part === ".." || part === "")) continue;
-      if (searches >= MAX_LIBRARY_MODEL_SEARCHES) break;
-      searches += 1;
-      const member = match[1]!.replace(/\.wrl$/iu, ".step");
-      const target = join(workspace, "m", `${sha256Of(new TextEncoder().encode(model.uri)).slice(0, 24)}.step`);
-      await mkdir(dirname(target), { recursive: true });
-      const localRoot = this.runtime.library?.modelDir;
-      const local = localRoot === undefined ? null : resolve(localRoot, ...member.split("/"));
-      if (local !== null && local.startsWith(resolve(localRoot!)) && isFile(local)) {
-        await copyFile(local, target);
-        mapping[model.uri] = target;
-        continue;
-      }
-      const bytes = await this.officialLibraryModel(member);
-      if (bytes === null) { missing += 1; continue; }
-      await writeFile(target, bytes);
-      mapping[model.uri] = target;
+      if (wanted.length >= MAX_LIBRARY_MODEL_SEARCHES) break;
+      wanted.push({
+        uri: model.uri,
+        member: match[1]!.replace(/\.wrl$/iu, ".step"),
+        target: join(workspace, "m", `${sha256Of(new TextEncoder().encode(model.uri)).slice(0, 24)}.step`),
+      });
+    }
+    if (wanted.length === 0) return mapping;
+    await mkdir(join(workspace, "m"), { recursive: true });
+    // Pass 1: installed library (fast, no network) for every reference.
+    const localRoot = this.runtime.library?.modelDir;
+    let fromLocal = 0;
+    for (const item of wanted) {
+      const local = localRoot === undefined ? null : resolve(localRoot, ...item.member.split("/"));
+      if (local === null || !local.startsWith(resolve(localRoot!)) || !isFile(local)) continue;
+      await copyFile(local, item.target);
+      mapping[item.uri] = item.target;
+      fromLocal += 1;
+    }
+    // Pass 2: official library over HTTPS within one total time budget; whatever arrived before it ends is kept.
+    const deadline = Date.now() + MAX_LIBRARY_DOWNLOAD_MS;
+    let downloaded = 0;
+    let missing = 0;
+    let notTried = 0;
+    for (const item of wanted) {
+      if (mapping[item.uri] !== undefined) continue;
+      const remaining = deadline - Date.now();
+      const outOfTime = remaining <= 1_000;
+      const bytes = await this.officialLibraryModel(item.member, outOfTime ? 0 : Math.min(60_000, remaining));
+      if (bytes === null) { if (outOfTime) notTried += 1; else missing += 1; continue; }
+      await writeFile(item.target, bytes);
+      mapping[item.uri] = item.target;
       downloaded += 1;
     }
-    if (searches > 0) notes.push(`library_models: ${Object.keys(mapping).length} resolved (${downloaded} from ${KICAD_PACKAGES3D_BASE_URL}), ${missing} missing`);
+    notes.push(`library_models: ${Object.keys(mapping).length}/${wanted.length} resolved (${fromLocal} local, ${downloaded} from ${KICAD_PACKAGES3D_BASE_URL}), ${missing} missing${notTried > 0 ? `, ${notTried} not tried: ${MAX_LIBRARY_DOWNLOAD_MS / 1000} s download budget reached` : ""}`);
     return mapping;
   }
 
   /** Bounded HTTPS read of one packages3D member from the fixed official library host, with a local cache. */
-  private async officialLibraryModel(member: string): Promise<Uint8Array | null> {
+  private async officialLibraryModel(member: string, timeoutMs: number): Promise<Uint8Array | null> {
     const cacheRoot = join(this.options.workRoot ?? tmpdir(), "kicad-packages3d-cache");
     const cached = join(cacheRoot, ...member.split("/"));
     if (cached.startsWith(resolve(cacheRoot)) && isFile(cached)) {
       const bytes = new Uint8Array(await readFile(cached));
       if (Buffer.from(bytes.subarray(0, 200)).toString("latin1").includes("ISO-10303-21")) return bytes;
     }
+    // No time left in the download budget: cache only.
+    if (timeoutMs <= 0) return null;
     const url = KICAD_PACKAGES3D_BASE_URL + member.split("/").map(encodeURIComponent).join("/");
     try {
-      const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(60_000), headers: { "user-agent": "BeyondTheCircuit/0.1 (+local educational catalog)" } });
+      const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "BeyondTheCircuit/0.1 (+local educational catalog)" } });
       if (!response.ok || response.body === null) return null;
       const declared = Number(response.headers.get("content-length") ?? "0");
       if (declared > MAX_LIBRARY_MODEL_BYTES) return null;

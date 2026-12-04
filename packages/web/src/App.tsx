@@ -115,6 +115,7 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
         </h1>
         <nav className="app-nav" aria-label={t("app.catalogo")}>
           <a className="tonal" href="/catalog"><Icon name="grid" /><span>{t("app.catalogo")}</span></a>
+          <a className="tonal" href="/library"><Icon name="book" /><span>{t("app.biblioteca", { defaultValue: idioma === "en" ? "Library" : "Biblioteca" })}</span></a>
           <LanguageSelector />
         </nav>
       </header>

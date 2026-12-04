@@ -33,6 +33,29 @@ const ACCESSOR_TYPE_COMPONENTS: Readonly<Record<string, number>> = {
   MAT4: 16,
 };
 
+/**
+ * glTF extensions that the Three.js GLTFLoader used by the viewer handles without extra decoders. Draco, meshopt
+ * and KTX2/Basis are not listed: the viewer configures none of those decoders. Quantized meshes are not listed
+ * because dimension measurement reads float positions.
+ */
+export const THREE_COMPATIBLE_GLB_EXTENSIONS = [
+  "KHR_materials_clearcoat",
+  "KHR_materials_dispersion",
+  "KHR_materials_emissive_strength",
+  "KHR_materials_ior",
+  "KHR_materials_iridescence",
+  "KHR_materials_sheen",
+  "KHR_materials_specular",
+  "KHR_materials_transmission",
+  "KHR_materials_unlit",
+  "KHR_materials_volume",
+  "KHR_materials_anisotropy",
+  "KHR_texture_transform",
+  "KHR_lights_punctual",
+  "EXT_texture_webp",
+  "EXT_texture_avif",
+] as const;
+
 export interface GlbValidationLimits {
   readonly maxBytes: number;
   readonly maxNodes: number;

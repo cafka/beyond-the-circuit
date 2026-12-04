@@ -9,6 +9,7 @@ import { Orquestador } from "./orquestador";
 import { crearSesion, type ImagenSesion, type Sesion } from "./sesion";
 import { SessionStore } from "./sessionStore";
 import type { CatalogRuntime } from "./catalog/startup";
+import { registerLibraryRoutes } from "./library";
 
 export interface DependenciasApp {
   config: Config;
@@ -21,6 +22,8 @@ export interface DependenciasApp {
   webDist?: string;
   ahora?: () => number;
   logger?: boolean;
+  /** Raíz del repositorio (config/library.json y .local/library). Por defecto, el directorio actual. */
+  libraryRoot?: string;
 }
 
 const TIPOS_IMAGEN = ["image/jpeg", "image/png", "image/webp", "application/octet-stream"];
@@ -332,6 +335,9 @@ export async function crearApp(d: DependenciasApp): Promise<FastifyInstance> {
       throw catalogError;
     }
   }
+
+  // Biblioteca interactiva de libros 3D (descarga local fijada por commit; ver config/library.json).
+  await registerLibraryRoutes(app, d.libraryRoot ?? process.cwd());
 
   if (d.webDist && existsSync(d.webDist)) {
     await app.register(fastifyStatic, { root: d.webDist, wildcard: false });

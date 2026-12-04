@@ -1,0 +1,22 @@
+{
+  "schema": "pinned-library-patch/1",
+  "baseCommit": "e4df4ad8f51ec8801f158550d7038781cb3c70c1",
+  "variant": "e4df4ad8f51ec8801f158550d7038781cb3c70c1-cover-entry-v1",
+  "path": "src/main.js",
+  "baseBlob": "4bb4bc585b287fee30807386a6ebb78bec0f2ed2",
+  "patchedBlob": "91a06fd5f58b1a34f9cda23f7a5839ace9636a3b",
+  "replacements": [
+    {
+      "before": "const opened = params.has('open');",
+      "after": "// Explicit integration entry: keep the selected lesson, but wait for a user tap.\nconst coverEntry = params.get('entry') === 'cover';\nconst opened = !coverEntry && params.has('open');"
+    },
+    {
+      "before": "libraryOpen = !opened && !params.has('book');",
+      "after": "libraryOpen = !coverEntry && !opened && !params.has('book');"
+    },
+    {
+      "before": "if (!opened && params.has('book')) openBook();",
+      "after": "if (!coverEntry && !opened && params.has('book')) openBook();"
+    }
+  ]
+}

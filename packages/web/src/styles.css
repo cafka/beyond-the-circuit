@@ -4,6 +4,13 @@
  * and the circuit/icon artwork are adapted; Beyond the Circuit keeps its own naming and behaviour.
  */
 
+/* ===== Interactive library (embedded pinned local copy) ===== */
+.library-page { min-height: 100vh; display: flex; flex-direction: column; }
+.library-main { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; min-height: 0; }
+.library-frame { flex: 1; width: 100%; min-height: calc(100vh - 96px); border: 0; border-radius: 12px; background: #000; }
+.library-note { margin: 0; text-align: center; }
+.bc-book-link { display: inline-flex; align-items: center; justify-content: center; }
+
 /* ===== Tokens (ITC dark theme) ===== */
 :root {
   color-scheme: dark;
