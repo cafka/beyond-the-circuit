@@ -72,6 +72,92 @@ export function glbNodeNameList(bytes: Uint8Array): Array<string | null> {
   return (parseGlb(bytes).json.nodes ?? []).map((node) => (typeof node.name === "string" ? node.name : null));
 }
 
+type Mat4 = number[];
+
+const IDENTITY: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+/** Column-major product a * b. */
+function multiply(a: Mat4, b: Mat4): Mat4 {
+  const out = new Array<number>(16).fill(0);
+  for (let column = 0; column < 4; column += 1) {
+    for (let row = 0; row < 4; row += 1) {
+      let sum = 0;
+      for (let k = 0; k < 4; k += 1) sum += a[k * 4 + row]! * b[column * 4 + k]!;
+      out[column * 4 + row] = sum;
+    }
+  }
+  return out;
+}
+
+/** Local matrix of a glTF node: `matrix`, or T * R * S. */
+function localMatrix(node: GltfNode): Mat4 {
+  if (Array.isArray(node.matrix) && node.matrix.length === 16) return (node.matrix as number[]).map(Number);
+  const [tx, ty, tz] = Array.isArray(node.translation) ? (node.translation as number[]) : [0, 0, 0];
+  const [x, y, z, w] = Array.isArray(node.rotation) ? (node.rotation as number[]) : [0, 0, 0, 1];
+  const [sx, sy, sz] = Array.isArray(node.scale) ? (node.scale as number[]) : [1, 1, 1];
+  return [
+    (1 - 2 * (y! * y! + z! * z!)) * sx!, (2 * (x! * y! + z! * w!)) * sx!, (2 * (x! * z! - y! * w!)) * sx!, 0,
+    (2 * (x! * y! - z! * w!)) * sy!, (1 - 2 * (x! * x! + z! * z!)) * sy!, (2 * (y! * z! + x! * w!)) * sy!, 0,
+    (2 * (x! * z! + y! * w!)) * sz!, (2 * (y! * z! - x! * w!)) * sz!, (1 - 2 * (x! * x! + y! * y!)) * sz!, 0,
+    tx!, ty!, tz!, 1,
+  ];
+}
+
+/**
+ * Native KiCad GLB exports name each footprint node with its reference designator, nested under the board node.
+ * This lifts every node whose name is a known, unique designator to a scene root, with its world transform as its
+ * matrix (so nothing moves), and tags it with `extras.designator` so `addFaceRoots` can group it. Only the JSON
+ * chunk changes; meshes, accessors and the binary chunk are untouched.
+ */
+export function hoistNamedComponents(bytes: Uint8Array, designators: ReadonlySet<string>): { glb: Uint8Array; hoisted: string[] } {
+  const parsed = parseGlb(bytes);
+  const json = parsed.json;
+  const nodes = json.nodes ?? [];
+  const scene = json.scenes?.[typeof json.scene === "number" ? json.scene : 0];
+  if (scene === undefined || !Array.isArray(scene.nodes)) return { glb: bytes, hoisted: [] };
+  const parent = new Map<number, number>();
+  const visit = (index: number, seen: Set<number>): void => {
+    if (seen.has(index)) return;
+    seen.add(index);
+    for (const child of nodes[index]?.children ?? []) { parent.set(child, index); visit(child, seen); }
+  };
+  const seen = new Set<number>();
+  for (const root of scene.nodes) visit(root, seen);
+  const byName = new Map<string, number[]>();
+  nodes.forEach((node, index) => { if (typeof node.name === "string" && seen.has(index)) byName.set(node.name, [...(byName.get(node.name) ?? []), index]); });
+  const world = (index: number): Mat4 => {
+    const chain: number[] = [];
+    for (let current: number | undefined = index; current !== undefined; current = parent.get(current)) chain.unshift(current);
+    return chain.reduce((matrix, item) => multiply(matrix, localMatrix(nodes[item]!)), IDENTITY);
+  };
+  const hoisted: string[] = [];
+  const targets: number[] = [];
+  for (const designator of designators) {
+    const found = byName.get(designator) ?? [];
+    if (found.length !== 1) continue;
+    const index = found[0]!;
+    // Already a scene root, or nested inside another designator node (lifted with it).
+    if (!parent.has(index) || nodes[index]!.extras?.designator !== undefined) continue;
+    let nested = false;
+    for (let up = parent.get(index); up !== undefined; up = parent.get(up)) if (typeof nodes[up]?.name === "string" && designators.has(nodes[up]!.name!)) nested = true;
+    if (!nested) targets.push(index);
+  }
+  for (const index of targets) {
+    const matrix = world(index);
+    const owner = parent.get(index)!;
+    const siblings = (nodes[owner]!.children ?? []).filter((child) => child !== index);
+    if (siblings.length > 0) nodes[owner]!.children = siblings; else delete nodes[owner]!.children;
+    const node = nodes[index]!;
+    delete node.translation; delete node.rotation; delete node.scale;
+    node.matrix = matrix;
+    node.extras = { ...(node.extras ?? {}), designator: node.name! };
+    scene.nodes.push(index);
+    hoisted.push(node.name!);
+  }
+  if (hoisted.length === 0) return { glb: bytes, hoisted };
+  return { glb: serializeGlb(parsed), hoisted };
+}
+
 export interface ComponentNode {
   readonly designator: string;
   /** Unique GLB node name that carries the component. */

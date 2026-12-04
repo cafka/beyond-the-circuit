@@ -187,12 +187,72 @@ export type ItcMaterialClassification = z.infer<typeof ClassificationSchema>;
 type GlbModule = { inspectGLB(bytes: Buffer): unknown };
 type ClassifyModule = { classifyMaterials(inventory: unknown): unknown; materialPolicy: { version?: unknown } };
 
-/** `inspectGLB` (glb.mjs) and `classifyMaterials` (verbatim catalog.mjs excerpt) run unchanged. */
-export async function classifyWithItc(runtime: ItcVisualRuntime, glb: Uint8Array): Promise<{ inventory: ItcInventory; classes: ItcMaterialClassification; policy: string }> {
+interface GltfJson {
+  scene?: number;
+  scenes?: Array<{ nodes?: number[] }>;
+  nodes?: Array<{ name?: string; mesh?: number; children?: number[]; extras?: Record<string, unknown> }>;
+  meshes?: Array<{ primitives?: Array<{ material?: number }> }>;
+  materials?: Array<{ name?: string; extras?: { finish?: string }; pbrMetallicRoughness?: { metallicFactor?: number } }>;
+}
+
+/**
+ * Tolerant node/material inventory with the same shape as glb.mjs `inspectGLB`. It only reads the JSON chunk, so it
+ * works on GLBs that the strict reader rejects: required extensions (meshopt/Draco/quantization, which only affect the
+ * binary chunk), meshes shared by several nodes, and non-triangle primitives. Node indices are glTF node indices.
+ */
+export function inspectGlbTolerant(glb: Uint8Array): ItcInventory {
+  const bytes = Buffer.from(glb.buffer, glb.byteOffset, glb.byteLength);
+  if (bytes.length < 28 || bytes.readUInt32LE(0) !== 0x46546c67) throw new ItcVisualError("invalid_glb", "Not a binary glTF");
+  const jsonLength = bytes.readUInt32LE(12);
+  if (bytes.readUInt32LE(16) !== 0x4e4f534a || jsonLength > bytes.length - 20) throw new ItcVisualError("invalid_glb_json", "GLB JSON chunk is invalid");
+  const gltf = JSON.parse(bytes.subarray(20, 20 + jsonLength).toString("utf8")) as GltfJson;
+  const sourceHash = sha256(bytes);
+  const list = gltf.nodes ?? [];
+  const nodes: Array<Record<string, unknown>> = [];
+  const visiting = new Set<number>();
+  const visited = new Set<number>();
+  const visit = (index: number, ancestors: string[], indices: number[]): void => {
+    const node = list[index];
+    if (node === undefined || visiting.has(index) || visited.has(index)) return;
+    visiting.add(index);
+    visited.add(index);
+    const names = [...ancestors, node.name ?? `node-${index}`];
+    const chain = [...indices, index];
+    const primitives = node.mesh === undefined ? [] : gltf.meshes?.[node.mesh]?.primitives ?? [];
+    nodes.push({
+      id: `${sourceHash.slice(0, 16)}:node:${index}`, index, name: node.name ?? null, path: names, chain,
+      mesh: node.mesh ?? null, primitives: primitives.length,
+      sourceMaterials: primitives.map((primitive) => {
+        const material = primitive.material === undefined ? undefined : gltf.materials?.[primitive.material];
+        return { name: material?.name ?? null, finish: material?.extras?.finish ?? null, metalness: material?.pbrMetallicRoughness?.metallicFactor ?? null };
+      }),
+      extras: node.extras ?? {},
+    });
+    for (const child of node.children ?? []) visit(child, names, chain);
+    visiting.delete(index);
+  };
+  const roots = gltf.scenes?.[gltf.scene ?? 0]?.nodes ?? [];
+  for (const root of roots) visit(root, [], []);
+  return InventorySchema.parse({ sourceHash, bytes: bytes.length, nodes, meshes: nodes.filter((node) => node.mesh !== null).length });
+}
+
+/**
+ * `classifyMaterials` (verbatim catalog.mjs excerpt) over the strict `inspectGLB` inventory (glb.mjs, unchanged).
+ * When the strict reader rejects the file, the same classifier runs over the tolerant inventory and the reason is
+ * returned in `strictError`.
+ */
+export async function classifyWithItc(runtime: ItcVisualRuntime, glb: Uint8Array): Promise<{ inventory: ItcInventory; classes: ItcMaterialClassification; policy: string; strictError: string | null }> {
   const glbModule = await import(pathToFileURL(join(runtime.vendorRoot, "board-library", "glb.mjs")).href) as GlbModule;
   const classify = await import(pathToFileURL(join(runtime.vendorRoot, "shims", "catalog-classify-materials.mjs")).href) as ClassifyModule;
-  const inventory = InventorySchema.parse(glbModule.inspectGLB(Buffer.from(glb.buffer, glb.byteOffset, glb.byteLength)));
+  let inventory: ItcInventory;
+  let strictError: string | null = null;
+  try {
+    inventory = InventorySchema.parse(glbModule.inspectGLB(Buffer.from(glb.buffer, glb.byteOffset, glb.byteLength)));
+  } catch (error) {
+    strictError = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+    inventory = inspectGlbTolerant(glb);
+  }
   const classes = ClassificationSchema.parse(classify.classifyMaterials(inventory));
   const policy = typeof classify.materialPolicy.version === "string" ? classify.materialPolicy.version : "cad-semantic-materials";
-  return { inventory, classes, policy };
+  return { inventory, classes, policy, strictError };
 }

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import {
   EcadReceiptSchema,
@@ -12,7 +12,7 @@ import {
   type EcadReceipt,
   type EcadRegistration,
 } from "./ecadModel";
-import { addFaceRoots } from "./glbFaceRoots";
+import { addFaceRoots, hoistNamedComponents } from "./glbFaceRoots";
 import {
   ItcAssemblySchema,
   ItcBaseReportSchema,
@@ -41,7 +41,45 @@ export const ITC_REQUIRED_FILES = [
   "supplement-ecad-regions.py", "native-ecad-frame.py", "ecad-geometry.py",
   "register-ecad.py", "physical-registration-policy.json",
   "assemble-local-components.py", "convert-step.py", "cad_face_diagnostics.py",
+  "native-package-supplement.py", "physical-recovery.py",
 ] as const;
+
+/** Install commands shown when KiCad is missing (Windows first; the server runs on Windows). */
+export const KICAD_INSTALL_COMMAND = "winget install --id KiCad.KiCad -e   (or set BTC_KICAD_CLI to the absolute path of kicad-cli)" as const;
+export const PHYSICAL_RECOVERY_INSTALL_COMMAND = 'py -3.12 -m pip install shapely scipy opencv-python-headless "PyMuPDF>=1.23"' as const;
+
+/** Official KiCad 3D package library (ITC technical-policy.json componentLibrary). Library geometry, not manufacturer geometry. */
+export const KICAD_PACKAGES3D_BASE_URL = "https://gitlab.com/kicad/libraries/kicad-packages3D/-/raw/10.0/" as const;
+
+export interface KicadRuntime {
+  readonly cli: string;
+  readonly version: string;
+  /** `<install>/share/kicad`, when the CLI path reveals it. */
+  readonly share: string | null;
+}
+
+/**
+ * Finds kicad-cli: BTC_KICAD_CLI / ITC_KICAD_CLI (absolute path), then PATH, then the default Windows install
+ * folders. Returns null when none answers `kicad-cli version`.
+ */
+export function detectKicadRuntime(env: NodeJS.ProcessEnv = process.env): KicadRuntime | null {
+  const configured = [env.BTC_KICAD_CLI, env.ITC_KICAD_CLI].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  const programFiles = [env.ProgramFiles, env["ProgramFiles(x86)"], "C:\\Program Files"].filter((value): value is string => typeof value === "string");
+  const windows = programFiles.flatMap((root) => ["10.0", "9.0", "8.0"].map((version) => join(root, "KiCad", version, "bin", "kicad-cli.exe")));
+  for (const cli of [...configured, "kicad-cli", ...windows]) {
+    if (cli !== "kicad-cli" && !isFile(cli)) continue;
+    const probe = spawnSync(cli, ["version"], { encoding: "utf8", windowsHide: true, timeout: 30_000, shell: false });
+    if (probe.status !== 0 || probe.error !== undefined) continue;
+    const version = probe.stdout.trim().split(/\r?\n/u)[0]?.trim() ?? "unknown";
+    const share = cli === "kicad-cli" ? null : resolve(dirname(cli), "../share/kicad");
+    return { cli, version, share: share !== null && isDirectory(share) ? share : null };
+  }
+  return null;
+}
+
+function isFile(path: string): boolean {
+  try { return statSync(path).isFile(); } catch { return false; }
+}
 
 const VendorManifestSchema = z.object({
   repository: z.string().url(),
@@ -70,6 +108,8 @@ export interface EcadRuntime {
   readonly scriptSha256: Readonly<Record<string, string>>;
   /** Local KiCad libraries, or null. Without them no library package body is ever added. */
   readonly library: EcadLibraryPaths | null;
+  /** KiCad CLI for native import/export. Null keeps the ITC reader route only. */
+  readonly kicad?: KicadRuntime | null;
 }
 
 function pinnedRequirements(text: string): Map<string, string> {
@@ -131,8 +171,10 @@ export async function detectEcadRuntime(input: {
       const parsed = JSON.parse(result.stdout.trim()) as { executable?: unknown; packages?: Record<string, unknown> };
       if (typeof parsed.executable !== "string" || parsed.packages === undefined) continue;
       if (names.every((name) => parsed.packages![name] === pins.get(name))) {
-        const footprintDir = input.library?.footprintDir ?? process.env.ITC_KICAD_FOOTPRINT_DIR;
-        const modelDir = input.library?.modelDir ?? process.env.ITC_KICAD_MODEL_DIR;
+        // KiCad libraries: explicit settings first, then the share folder of the detected KiCad install (ITC kicad-environment).
+        const kicad = detectKicadRuntime();
+        const footprintDir = input.library?.footprintDir ?? process.env.ITC_KICAD_FOOTPRINT_DIR ?? (kicad?.share == null ? undefined : join(kicad.share, "footprints"));
+        const modelDir = input.library?.modelDir ?? process.env.ITC_KICAD_MODEL_DIR ?? (kicad?.share == null ? undefined : join(kicad.share, "3dmodels"));
         return {
           executablePath: parsed.executable,
           launcherArguments: [],
@@ -142,6 +184,7 @@ export async function detectEcadRuntime(input: {
           packages: Object.fromEntries(names.map((name) => [name, pins.get(name)!])),
           scriptSha256,
           library: isDirectory(footprintDir) && isDirectory(modelDir) ? { footprintDir, modelDir } : null,
+          kicad,
         };
       }
     } catch {
@@ -195,6 +238,95 @@ class EcadStepError extends Error {
 
 const MAX_JSON_BYTES = 128 * 1024 * 1024;
 const MAX_GLB_BYTES = 256 * 1024 * 1024;
+/** ITC maxComponentResourceSearches is 12 per design; a full board references more packages. */
+const MAX_LIBRARY_MODEL_SEARCHES = 120;
+const MAX_LIBRARY_MODEL_BYTES = 64 * 1024 * 1024;
+
+const nativePoint = z.array(z.number().finite()).min(2);
+/** `ecad.json` written by kicad-data.py (kicad-normalized/1); only the fields this route reads. */
+const KicadDocumentSchema = z.object({
+  geometry: z.object({
+    components: z.array(z.object({
+      index: z.number().int().nonnegative(),
+      designator: z.string().nullable().optional(),
+      description: z.string().nullable().optional(),
+      value: z.string().nullable().optional(),
+      footprint: z.string().nullable().optional(),
+      side: z.string().nullable().optional(),
+      center: nativePoint,
+      rotation: z.number().finite().nullable().optional(),
+    }).passthrough()).default([]),
+    pads: z.array(z.object({
+      component: z.number().int().nullable().optional(),
+      center: nativePoint,
+      size: z.array(z.number().finite()).optional(),
+      rotation: z.number().finite().nullable().optional(),
+      hole: z.number().finite().nullable().optional(),
+    }).passthrough()).default([]),
+    models: z.array(z.object({ uri: z.string(), status: z.string() }).passthrough()).default([]),
+    outlinePrimitives: z.array(z.unknown()).default([]),
+    thicknessMm: z.number().finite().nullable().optional(),
+    thicknessBasis: z.string().nullable().optional(),
+    exportLayerAudit: z.object({ blocked: z.boolean().optional() }).passthrough().optional(),
+  }).passthrough(),
+}).passthrough();
+type KicadDocument = z.infer<typeof KicadDocumentSchema>;
+
+const PhysicalReportSchema = z.object({
+  sourceSHA256: z.string(),
+  outputSHA256: z.string(),
+  preservedOriginalBinary: z.boolean(),
+  bodies: z.array(z.unknown()).default([]),
+  pending: z.array(z.unknown()).default([]),
+}).passthrough();
+
+/** Points of KiCad Edge.Cuts primitives (start/end/mid/xy, circles by centre and radius). Values arrive as strings. */
+function outlinePoints(primitives: readonly unknown[]): Array<[number, number]> {
+  const points: Array<[number, number]> = [];
+  const pair = (node: unknown): [number, number] | null => {
+    if (!Array.isArray(node) || node.length < 3) return null;
+    const x = Number(node[1]); const y = Number(node[2]);
+    return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
+  };
+  const visit = (node: unknown): void => {
+    if (!Array.isArray(node) || node.length === 0) return;
+    if (node[0] === "gr_circle") {
+      const center = pair(node.find((item) => Array.isArray(item) && item[0] === "center"));
+      const end = pair(node.find((item) => Array.isArray(item) && item[0] === "end"));
+      if (center !== null && end !== null) {
+        const radius = Math.hypot(end[0] - center[0], end[1] - center[1]);
+        points.push([center[0] - radius, center[1] - radius], [center[0] + radius, center[1] + radius]);
+      }
+      return;
+    }
+    for (const item of node) {
+      if (Array.isArray(item) && ["start", "end", "mid", "xy"].includes(String(item[0]))) {
+        const point = pair(item);
+        if (point !== null) points.push(point);
+      } else if (Array.isArray(item)) visit(item);
+    }
+  };
+  for (const primitive of primitives) visit(primitive);
+  return points;
+}
+
+/** kicad-data.py geometry as the reader geometry `buildEcadModel` expects (bounding outline for board size). */
+function nativeGeometry(doc: KicadDocument, format: EcadBuildRequest["format"]): ItcGeometry {
+  const points = outlinePoints(doc.geometry.outlinePrimitives);
+  if (points.length < 2) throw new EcadStepError("no_documented_board_outline", "Edge.Cuts primitives carry no coordinates");
+  const xs = points.map((point) => point[0]);
+  const ys = points.map((point) => point[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return ItcGeometrySchema.parse({
+    sourceFormat: format === "kicad" ? "kicad_pcb" : format === "eagle" ? "eagle_xml" : "altium_pcbdoc",
+    outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+    components: doc.geometry.components.map(({ index, designator, description, value, footprint, side, center, rotation }) => ({ index, designator, description, value, footprint, side, center, rotation })),
+    pads: doc.geometry.pads.map(({ component, center, size, rotation, hole }) => ({ component, center, size, rotation, hole })),
+    thicknessMm: doc.geometry.thicknessMm ?? null,
+    thicknessBasis: doc.geometry.thicknessBasis ?? null,
+    omissions: [],
+  });
+}
 
 function safeRelative(name: string): string {
   const normalized = name.replaceAll("\\", "/");
@@ -265,6 +397,18 @@ export class EcadBuilder {
     const ctx: RunContext = { root, signal, steps: [] };
     const notes: string[] = [];
     try {
+      // ITC technical-model: native KiCad import/export with the design's own and library 3D models first.
+      // Any failure keeps the ITC reader route below as the alternative.
+      if (this.runtime.kicad != null && request.format !== "gerber") {
+        try {
+          const native = await this.buildNative(request, ctx, started, notes);
+          if (native !== null) return native;
+        } catch (error) {
+          notes.push(`native_kicad_route_failed: ${error instanceof Error ? error.message : "error"}`.slice(0, 400));
+        }
+      } else if (this.runtime.kicad == null) {
+        notes.push(`native_kicad_unavailable: install KiCad for volumetric ECAD export (${KICAD_INSTALL_COMMAND})`);
+      }
       const prepared = await this.prepareInputs(request, join(root, "in"));
       const readDir = join(root, "read");
       const baseDir = join(root, "base");
@@ -384,6 +528,269 @@ export class EcadBuilder {
       return { ok: false, code: "invalid_output", message: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 500) : "registration output was invalid" };
     } finally {
       await rm(root, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  // ---------------------------------------------------------------- native KiCad route (ITC technical-model.mjs)
+
+  /**
+   * EAGLE/Altium are imported with `kicad-cli pcb import`; KiCad designs are used as delivered. `kicad-data.py`
+   * normalizes the board, keeps archive-local models and receives library models resolved from the installed or
+   * official KiCad packages3D library. `kicad-cli pcb export glb` exports the board with every available model.
+   * Components still without a body get a compatible library package (native-package-supplement), then a documented
+   * volume (physical-recovery, registry dimensions) or, last, a flat selectable region (supplement-ecad-regions).
+   */
+  private async buildNative(request: EcadBuildRequest, ctx: RunContext, started: number, notes: string[]): Promise<EcadBuildResult | null> {
+    const kicad = this.runtime.kicad!;
+    const src = join(ctx.root, "src");
+    const out = join(ctx.root, "native");
+    await mkdir(out, { recursive: true });
+    const inputs: Array<{ name: string; sha256: string; bytes: number }> = [];
+    for (const file of request.files) {
+      const relative = safeRelative(file.name);
+      const target = join(src, ...relative.split("/"));
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, file.bytes);
+      inputs.push({ name: relative, sha256: sha256Of(file.bytes), bytes: file.bytes.byteLength });
+    }
+    const mainName = request.mainFile === null ? (request.files.length === 1 ? request.files[0]!.name : null) : request.mainFile;
+    if (mainName === null) throw new EcadStepError("design_file_missing", "No main design file for the native route");
+    const main = join(src, ...safeRelative(mainName).split("/"));
+    if (request.format === "eagle" && Buffer.from((await readFile(main)).subarray(0, 65_536)).toString("utf8").includes("<!ENTITY")) {
+      throw new EcadStepError("invalid_design", "EAGLE XML declares entities");
+    }
+    const imported = request.format !== "kicad";
+    let board = main;
+    if (imported) {
+      board = join(out, "imported.kicad_pcb");
+      await this.kicadTool(kicad, ["pcb", "import", "--format", "auto", "--report-format", "json", "--report-file", join(out, "import-report.json"), "--output", board, main], ctx);
+    }
+    const normalizeArgs = [board, out, ctx.root, "--reference-source", main, ...(imported ? ["--imported"] : [])];
+    await this.python("kicad-data.py", normalizeArgs, ctx);
+    let doc = await readJson(join(out, "ecad.json"), KicadDocumentSchema);
+    const library = await this.libraryModels(doc, ctx.root, notes);
+    if (Object.keys(library).length > 0) {
+      const mapFile = join(out, "model-map.json");
+      await writeFile(mapFile, JSON.stringify(library));
+      await this.python("kicad-data.py", [...normalizeArgs, "--models", mapFile], ctx);
+      doc = await readJson(join(out, "ecad.json"), KicadDocumentSchema);
+    }
+    if (doc.geometry.exportLayerAudit?.blocked === true) throw new EcadStepError("unresolved_electrical_layer_assignment", "The import left electrical records on unresolved layers");
+    if (doc.geometry.outlinePrimitives.length === 0) throw new EcadStepError("no_documented_board_outline", "The design has no Edge.Cuts outline");
+    const safe = join(out, "safe.kicad_pcb");
+    const ecadJson = join(out, "ecad.json");
+    const exported = join(out, "native.glb");
+    const exportArgs = ["pcb", "export", "glb", "--force", "--no-dnp", "--user-origin", "0x0mm", "--output", exported];
+    let layersExported = true;
+    try {
+      await this.kicadTool(kicad, [...exportArgs, "--cut-vias-in-body", "--include-tracks", "--include-pads", "--include-zones", "--include-silkscreen", "--include-soldermask", safe], ctx);
+    } catch (error) {
+      layersExported = false;
+      notes.push(`native_layer_export_failed: ${error instanceof Error ? error.message : "error"}`.slice(0, 300));
+      await this.kicadTool(kicad, [...exportArgs, safe], ctx);
+    }
+    let current = exported;
+    const available = doc.geometry.models.filter((model) => model.status === "available").length;
+    notes.push(`native_kicad_export: ${kicad.version}; ${available}/${doc.geometry.models.length} referenced 3D models available`);
+
+    const thickness = doc.geometry.thicknessMm;
+    const localFile = join(out, "local.json");
+    let local: ItcLocalReport | null = null;
+    let assembly: ItcAssembly | null = null;
+    let regions: ItcRegions | null = null;
+    await writeFile(localFile, JSON.stringify({ components: [] }));
+    if (typeof thickness === "number" && thickness > 0) {
+      // Compatible installed-library packages for components the export left without a body.
+      if (this.runtime.library !== null) {
+        try {
+          await this.python("local-ecad-components.py", [ecadJson, localFile], ctx, { timeoutMs: this.libraryTimeout(), library: true });
+          local = await readJson(localFile, ItcLocalReportSchema);
+          if ((local.matched ?? 0) > 0) {
+            const parts = join(out, "parts.kicad_pcb");
+            const partsGlb = join(out, "parts.glb");
+            const assembled = join(out, "assembled.glb");
+            await this.python("native-package-supplement.py", ["prepare", safe, localFile, parts], ctx, { timeoutMs: this.libraryTimeout(), library: true });
+            await this.kicadTool(kicad, ["pcb", "export", "glb", "--force", "--no-dnp", "--no-board-body", "--user-origin", "0x0mm", "--output", partsGlb, parts], ctx);
+            await this.python("native-package-supplement.py", ["merge", current, partsGlb, parts, assembled], ctx, { timeoutMs: this.libraryTimeout(), library: true });
+            const receipt = await readJson(join(out, "assembled.components.json"), ItcAssemblySchema);
+            const before = await readBounded(current, MAX_GLB_BYTES);
+            const after = await readBounded(assembled, MAX_GLB_BYTES);
+            if (receipt.sourceSHA256 !== sha256Of(before) || receipt.outputSHA256 !== sha256Of(after)) throw new EcadStepError("assembly_checkpoint_invalid", "native package checksum mismatch");
+            if (receipt.assembled > 0) { assembly = receipt; current = assembled; }
+          }
+        } catch (error) {
+          notes.push(`native_library_packages_failed: ${error instanceof Error ? error.message : "error"}`.slice(0, 300));
+          await writeFile(localFile, JSON.stringify({ components: [] }));
+        }
+      } else {
+        notes.push("library_packages_unavailable: KiCad footprint and 3D model libraries were not found");
+      }
+      // Flat selectable regions (or source-extruded volumes) for components that still have no body.
+      try {
+        const supplemented = join(out, "supplemented.glb");
+        await this.python("supplement-ecad-regions.py", [current, ecadJson, localFile, supplemented, String(thickness), "native"], ctx);
+        const parsed = await readJson(join(out, "supplemented.regions.json"), ItcRegionsSchema);
+        if (parsed.sourceSHA256 !== sha256Of(await readBounded(current, MAX_GLB_BYTES)) || parsed.outputSHA256 !== sha256Of(await readBounded(supplemented, MAX_GLB_BYTES))) {
+          throw new EcadStepError("regions_checkpoint_invalid", "regions checksum mismatch");
+        }
+        regions = parsed;
+        if (parsed.volumes + parsed.flatRegions > 0) current = supplemented;
+        // Documented-dimension volumes replace flat regions where the dimension registry has the package.
+        if (parsed.flatRegions > 0) {
+          try {
+            const requestFile = join(out, "physical-request.json");
+            const physical = join(out, "physical.glb");
+            await writeFile(requestFile, JSON.stringify({ directory: ctx.root, base: current, ecad: ecadJson, nativeSource: safe, frame: "native", photo: join(ctx.root, "photo-evidence.json"), dimensions: null }));
+            await this.python("physical-recovery.py", [requestFile, physical], ctx);
+            const report = await readJson(join(out, "physical.physical.json"), PhysicalReportSchema);
+            if (report.sourceSHA256 !== sha256Of(await readBounded(current, MAX_GLB_BYTES)) || report.outputSHA256 !== sha256Of(await readBounded(physical, MAX_GLB_BYTES)) || report.preservedOriginalBinary !== true) {
+              throw new EcadStepError("physical_checkpoint_invalid", "physical recovery checksum mismatch");
+            }
+            if (report.bodies.length > 0) current = physical;
+            notes.push(`documented_volumes: ${report.bodies.length}; pending ${report.pending.length}`);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "error";
+            notes.push(`documented_volumes_failed: ${message}${/missing_dependency|ModuleNotFound/u.test(message) ? ` (install: ${PHYSICAL_RECOVERY_INSTALL_COMMAND})` : ""}`.slice(0, 400));
+          }
+        }
+      } catch (error) {
+        notes.push(`component_regions_failed: ${error instanceof Error ? error.message : "error"}`.slice(0, 300));
+      }
+    } else {
+      notes.push("native_vertical_frame_unknown: board thickness not documented; no package or region was added");
+    }
+
+    // Face roots: native footprint nodes carry their designator as name; region/package nodes carry extras.designator.
+    const geometry = nativeGeometry(doc, request.format);
+    const faceOf = new Map<string, "front" | "rear" | null>();
+    const counts = new Map<string, number>();
+    for (const component of geometry.components) if (typeof component.designator === "string") counts.set(component.designator, (counts.get(component.designator) ?? 0) + 1);
+    for (const component of geometry.components) {
+      if (typeof component.designator !== "string" || counts.get(component.designator) !== 1) continue;
+      faceOf.set(component.designator, component.side === "TOP" ? "front" : component.side === "BOTTOM" ? "rear" : null);
+    }
+    const lifted = hoistNamedComponents(await readBounded(current, MAX_GLB_BYTES), new Set(faceOf.keys()));
+    const wrapped = addFaceRoots(lifted.glb, (designator) => faceOf.get(designator) ?? null);
+    if (wrapped.components.length === 0) notes.push("native_components_not_selectable: the exported GLB names no component node by designator");
+    const version = `${this.runtime.vendor.readerSuite}@${this.runtime.vendor.commit.slice(0, 12)}+kicad-${kicad.version}`;
+    const base = {
+      dimensionEvidence: {
+        displayThicknessMm: typeof thickness === "number" && thickness > 0 ? thickness : 1.6,
+        measuredThicknessMm: null,
+        status: typeof thickness === "number" && thickness > 0 ? (imported ? "importer_nominal_not_independently_verified" : "source_design_nominal") : "display_default_not_documented",
+      },
+      limitations: ["Native KiCad export: library and source models are representative packages, not manufacturer measurements."],
+    };
+    const model = buildEcadModel({
+      geometry, readerReport: null, base: ItcBaseReportSchema.parse(base), regions, local, assembly, inputs,
+      reader: { id: ECAD_READER_ID, version },
+      nodeByDesignator: new Map(wrapped.components.map((item) => [item.designator, { nodeName: item.nodeName, face: item.face }])),
+      surfaceArtwork: layersExported ? "applied" : "missing",
+    });
+    for (const item of wrapped.skipped.slice(0, 20)) notes.push(`component_not_mapped: ${item.designator ?? "?"}:${item.reason}`.slice(0, 200));
+    const glbSha256 = sha256Of(wrapped.glb);
+    const receipt = EcadReceiptSchema.parse({
+      schema_version: "btc-ecad-receipt/2.0",
+      reader: { id: ECAD_READER_ID, suite_version: this.runtime.vendor.readerSuite, vendor_commit: this.runtime.vendor.commit },
+      input_format: request.format,
+      output: { glb_sha256: glbSha256, glb_bytes: wrapped.glb.byteLength },
+      steps: ctx.steps,
+      duration_ms: Date.now() - started,
+    });
+    return { ok: true, glb: wrapped.glb, glbSha256, model, receipt, runtime: this.runtime, notes: notes.slice(0, 40) };
+  }
+
+  /**
+   * `${KICADn_3DMODEL_DIR}/...` references that kicad-data.py left unresolved, mapped to STEP files inside the
+   * workspace: installed library first, then the official packages3D library over HTTPS (cached by member path).
+   */
+  private async libraryModels(doc: KicadDocument, workspace: string, notes: string[]): Promise<Record<string, string>> {
+    const mapping: Record<string, string> = {};
+    const seen = new Set<string>();
+    let searches = 0;
+    let downloaded = 0;
+    let missing = 0;
+    for (const model of doc.geometry.models) {
+      if (model.status === "available" || seen.has(model.uri)) continue;
+      seen.add(model.uri);
+      const match = /^\$\{KICAD\d+_3DMODEL_DIR\}\/([^?#]+\.(?:step|stp|wrl))$/iu.exec(model.uri);
+      if (match === null || match[1]!.split("/").some((part) => part === ".." || part === "")) continue;
+      if (searches >= MAX_LIBRARY_MODEL_SEARCHES) break;
+      searches += 1;
+      const member = match[1]!.replace(/\.wrl$/iu, ".step");
+      const target = join(workspace, "m", `${sha256Of(new TextEncoder().encode(model.uri)).slice(0, 24)}.step`);
+      await mkdir(dirname(target), { recursive: true });
+      const localRoot = this.runtime.library?.modelDir;
+      const local = localRoot === undefined ? null : resolve(localRoot, ...member.split("/"));
+      if (local !== null && local.startsWith(resolve(localRoot!)) && isFile(local)) {
+        await copyFile(local, target);
+        mapping[model.uri] = target;
+        continue;
+      }
+      const bytes = await this.officialLibraryModel(member);
+      if (bytes === null) { missing += 1; continue; }
+      await writeFile(target, bytes);
+      mapping[model.uri] = target;
+      downloaded += 1;
+    }
+    if (searches > 0) notes.push(`library_models: ${Object.keys(mapping).length} resolved (${downloaded} from ${KICAD_PACKAGES3D_BASE_URL}), ${missing} missing`);
+    return mapping;
+  }
+
+  /** Bounded HTTPS read of one packages3D member from the fixed official library host, with a local cache. */
+  private async officialLibraryModel(member: string): Promise<Uint8Array | null> {
+    const cacheRoot = join(this.options.workRoot ?? tmpdir(), "kicad-packages3d-cache");
+    const cached = join(cacheRoot, ...member.split("/"));
+    if (cached.startsWith(resolve(cacheRoot)) && isFile(cached)) {
+      const bytes = new Uint8Array(await readFile(cached));
+      if (Buffer.from(bytes.subarray(0, 200)).toString("latin1").includes("ISO-10303-21")) return bytes;
+    }
+    const url = KICAD_PACKAGES3D_BASE_URL + member.split("/").map(encodeURIComponent).join("/");
+    try {
+      const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(60_000), headers: { "user-agent": "BeyondTheCircuit/0.1 (+local educational catalog)" } });
+      if (!response.ok || response.body === null) return null;
+      const declared = Number(response.headers.get("content-length") ?? "0");
+      if (declared > MAX_LIBRARY_MODEL_BYTES) return null;
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        size += chunk.byteLength;
+        if (size > MAX_LIBRARY_MODEL_BYTES) return null;
+        chunks.push(chunk);
+      }
+      const bytes = new Uint8Array(Buffer.concat(chunks));
+      if (!Buffer.from(bytes.subarray(0, 200)).toString("latin1").includes("ISO-10303-21")) return null;
+      await mkdir(dirname(cached), { recursive: true });
+      await writeFile(cached, bytes);
+      return bytes;
+    } catch {
+      return null;
+    }
+  }
+
+  /** kicad-cli in the private workspace, no shell, bounded time and stderr. */
+  private async kicadTool(kicad: KicadRuntime, args: readonly string[], ctx: RunContext): Promise<void> {
+    const work = join(ctx.root, "w");
+    await mkdir(work, { recursive: true });
+    const env: Record<string, string> = {};
+    for (const key of ["PATH", "SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME", "HOMEDRIVE", "HOMEPATH", "ProgramFiles", "ProgramData"]) {
+      const value = process.env[key];
+      if (value !== undefined) env[key] = value;
+    }
+    const outcome = await new Promise<{ exitCode: number | null; stderr: string; timedOut: boolean }>((done) => {
+      const child = spawn(kicad.cli, [...args], { cwd: work, windowsHide: true, shell: false, stdio: ["ignore", "ignore", "pipe"], env });
+      let stderr = "";
+      let timedOut = false;
+      child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 20_000) stderr += chunk.toString("utf8"); });
+      const timer = setTimeout(() => { timedOut = true; child.kill(); }, Math.max(this.options.timeoutMs ?? 180_000, 300_000));
+      const abort = (): void => { child.kill(); };
+      ctx.signal?.addEventListener("abort", abort, { once: true });
+      child.on("error", (error) => { clearTimeout(timer); done({ exitCode: 1, stderr: String(error.message), timedOut }); });
+      child.on("close", (exitCode) => { clearTimeout(timer); ctx.signal?.removeEventListener("abort", abort); done({ exitCode, stderr, timedOut }); });
+    });
+    if (outcome.exitCode !== 0) {
+      const last = outcome.stderr.trim().split(/\r?\n/u).filter((line) => line.trim().length > 0).at(-1) ?? "";
+      throw new EcadStepError(outcome.timedOut ? "timeout" : "kicad_cli_failed", `kicad-cli ${args.slice(0, 3).join(" ")}: ${last || `exit ${outcome.exitCode}`}`.slice(0, 400));
     }
   }
 

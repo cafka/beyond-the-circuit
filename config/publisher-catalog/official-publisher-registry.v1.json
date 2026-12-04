@@ -10,8 +10,15 @@
     {
       "name": "Google Coral",
       "aliases": ["Coral", "Google Coral", "Google"],
-      "domains": ["coral.ai", "developers.google.com"],
-      "entry_urls": ["https://coral.ai/products/", "https://developers.google.com/coral"]
+      "domains": ["coral.ai", "developers.google.com", "gweb-coral-full.uc.r.appspot.com"],
+      "entry_urls": [
+        "https://gweb-coral-full.uc.r.appspot.com/products/{model_short_slug}/",
+        "https://gweb-coral-full.uc.r.appspot.com/docs/{model_short_slug}/datasheet/",
+        "https://gweb-coral-full.uc.r.appspot.com/products/",
+        "https://coral.ai/products/",
+        "https://developers.google.com/coral"
+      ],
+      "repositories": ["https://github.com/google-coral/electricals"]
     },
     {
       "name": "Pimoroni Ltd",

@@ -621,6 +621,7 @@ export function BoardCatalogView({
             selectedComponentId={state.selectedComponentId}
             onSelectComponent={(componentId) => dispatch({ type: "selectComponent", componentId })}
             locale={state.locale}
+            debug={debug}
           />
         </div>
       )}

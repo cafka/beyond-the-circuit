@@ -41,6 +41,7 @@ import {
   DEFAULT_DISCOVERY_POLICY,
   alnumTokens,
   crawlOfficialDiscovery,
+  isAccessoryName,
   modelTokens,
   nameCoverage,
   variantCompatibility,
@@ -286,8 +287,11 @@ function slug(value: string): string {
   return value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 60);
 }
 
+/** Lowercase words; revision designators are canonical ("Rev3", "Rev. 3", "Revision 3" and "R3" become "r3"). */
 function plain(value: string): string {
-  return ` ${value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  return ` ${value.normalize("NFKC").toLowerCase()
+    .replace(/(?<![\p{L}\p{N}])(?:rev(?:ision)?\.?|r)[\s_-]*(\d+)(?![\p{L}\p{N}])/gu, "r$1")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 }
 
 export { modelTokens };
@@ -312,6 +316,9 @@ function isZip(bytes: Uint8Array): boolean {
 function acceptedMediaTypes(locator: string, kind: ResourceKind): string[] {
   const path = new URL(locator).pathname.toLowerCase();
   if (path.endsWith(".pdf")) return ["application/pdf"];
+  // A page's own JSON data payload (static-site frameworks); analyzed for links only.
+  if (path.endsWith(".json")) return ["application/json", "text/plain"];
+  if (/\.(?:png|jpe?g|webp)$/u.test(path)) return ["image/png", "image/jpeg", "image/webp"];
   if (path.endsWith(".zip")) return ["application/zip", "application/x-zip-compressed", "application/octet-stream"];
   if (/\.(?:step|stp)$/u.test(path)) return ["model/step", "application/step", "application/octet-stream"];
   if (ECAD_DESIGN_FILE_PATTERN.test(path)) return ["application/octet-stream", "text/plain", "application/xml", "text/xml"];
@@ -411,9 +418,17 @@ export class GenericCatalogPipeline {
     this.orchestrator = new CatalogAnalysisOrchestrator(this.ports(), { now: this.now });
   }
 
-  /** Ingests synchronously (ids are returned at once) and runs the remaining stages in the background. */
-  start(identificationResult: unknown, correlationId: string): { analysisId: string; jobId: string; done: Promise<CatalogAnalysisRunResult | null> } {
+  /** Analyses that must not reuse an existing catalog entry (documentary retry of an already stored identification). */
+  private readonly freshAnalyses = new Set<string>();
+
+  /**
+   * Ingests synchronously (ids are returned at once) and runs the remaining stages in the background. With
+   * `forceFresh` the catalog match is skipped, so discovery, retrieval and geometry run again for a stored
+   * identification; a successful run publishes a new version of the same entry.
+   */
+  start(identificationResult: unknown, correlationId: string, options: { readonly forceFresh?: boolean } = {}): { analysisId: string; jobId: string; done: Promise<CatalogAnalysisRunResult | null> } {
     const ingested = this.o.analysisIngestor.ingest(identificationResult);
+    if (options.forceFresh === true) this.freshAnalyses.add(ingested.analysis.analysis.id);
     return { analysisId: ingested.analysis.analysis.id, jobId: ingested.job.id, done: this.runJob(ingested.job.id, correlationId) };
   }
 
@@ -589,6 +604,10 @@ export class GenericCatalogPipeline {
       "SELECT id, applicability_json FROM catalog_entries WHERE active_analysis_version_id IS NOT NULL",
     ).all();
     const warnings: { code: string; message: string }[] = [];
+    if (this.freshAnalyses.has(ctx.analysisVersionId)) {
+      state.metrics.catalog_reuse = "skipped: documentary retry of a stored identification";
+      return { referenceId: `match:fresh:${ctx.analysisVersionId}`, partial: false, warnings, decision: "fresh", catalogEntryId: null };
+    }
     for (const row of rows) {
       if (typeof row.id !== "string" || typeof row.applicability_json !== "string") continue;
       const applicability = JSON.parse(row.applicability_json) as ApplicabilityScope;
@@ -797,8 +816,13 @@ export class GenericCatalogPipeline {
     // Bounded multi-hop official discovery from the retrieved entry pages (policy-limited, no scripts executed).
     const policy = this.o.discoveryPolicy ?? DEFAULT_DISCOVERY_POLICY;
     const domains = [...new Set([...publishers].flatMap((publisher) => this.o.publisherDomains.get(publisher) ?? []))];
+    // Official design repositories declared in the publisher registry; their owners are official GitHub owners.
+    const declaredRepositories = this.o.registry.publishers
+      .filter((entry) => publishers.has(entry.name))
+      .flatMap((entry) => entry.repositories ?? []);
     const ownerHints = [...publishers].flatMap((publisher) => [publisher.replace(/[^A-Za-z0-9]/gu, ""), ...alnumTokens(publisher)])
-      .concat(domains.map((domain) => domain.replace(/^www\./u, "").split(".")[0] ?? ""));
+      .concat(domains.map((domain) => domain.replace(/^www\./u, "").split(".")[0] ?? ""))
+      .concat(declaredRepositories.map((locator) => new URL(locator).pathname.split("/").filter(Boolean)[0] ?? ""));
     const seeds: CrawlPage[] = [...state.retrieved.values()].map((doc) => this.crawlPage(doc));
     const crawl = await crawlOfficialDiscovery({
       manufacturer,
@@ -807,6 +831,8 @@ export class GenericCatalogPipeline {
       publisherDomains: domains,
       ownerHints,
       seeds,
+      identifiers: [scope.applicability.sku].filter((value): value is string => value !== null),
+      officialRepositories: declaredRepositories,
       policy,
       initialRequests: state.candidates.length,
       initialBytes: [...state.retrieved.values()].reduce((sum, doc) => sum + doc.byteSize, 0),
@@ -814,7 +840,7 @@ export class GenericCatalogPipeline {
       now: () => Date.now(),
       zipStepMembers: (bytes) => {
         try {
-          return extractStepEntries(bytes, { maxArchiveBytes: this.limits.response_bytes, maxTotalBytes: this.limits.converter_output_bytes, maxEntries: 64 }).map((entry) => entry.name);
+          return extractStepEntries(bytes, { maxArchiveBytes: this.limits.response_bytes, maxTotalBytes: this.limits.converter_output_bytes, maxEntries: 2_000 }).map((entry) => entry.name);
         } catch {
           return [];
         }
@@ -1039,7 +1065,7 @@ export class GenericCatalogPipeline {
       let steps: { name: string; bytes: Uint8Array; sha256: string }[] = [];
       try {
         if (isZip(bytes)) {
-          steps = [...extractStepEntries(bytes, { maxArchiveBytes: this.limits.response_bytes, maxTotalBytes: this.limits.converter_output_bytes, maxEntries: 64 })];
+          steps = [...extractStepEntries(bytes, { maxArchiveBytes: this.limits.response_bytes, maxTotalBytes: this.limits.converter_output_bytes, maxEntries: 2_000 })];
         } else if (/\.(?:step|stp)$/iu.test(new URL(doc.source.locator).pathname) || new TextDecoder().decode(bytes.slice(0, 32)).startsWith("ISO-10303-21")) {
           steps = [{ name: "board.step", bytes, sha256: sha256(bytes) }];
         }
@@ -1053,10 +1079,17 @@ export class GenericCatalogPipeline {
       }
       if (steps.length === 0) continue;
       // Among several STEP members: no variant conflict first, then model-name coverage, then variant matches.
+      const identityText = [manufacturer, model, variant].filter((value): value is string => value !== null).join(" ");
       const scored = steps.map((step, index) => {
         const compat = variantCompatibility(variant, step.name);
-        return { step, index, conflict: compat.conflict, matches: compat.matches, coverage: nameCoverage(tokens, step.name) };
-      }).sort((a, b) => Number(a.conflict) - Number(b.conflict) || b.coverage - a.coverage || b.matches - a.matches || a.index - b.index);
+        return { step, index, conflict: compat.conflict, matches: compat.matches, coverage: nameCoverage(tokens, step.name), accessory: isAccessoryName(step.name, identityText) };
+      }).sort((a, b) => Number(a.conflict) - Number(b.conflict) || Number(a.accessory) - Number(b.accessory)
+        || b.coverage - a.coverage || b.matches - a.matches || a.index - b.index);
+      // An archive that only holds accessory models (cases, enclosures) does not provide the board geometry.
+      if (scored[0]!.accessory) {
+        state.failures.push({ locator: doc.source.locator, kind: "cad", category: "step_members_are_accessories", httpStatus: null, attemptId: doc.attemptId });
+        continue;
+      }
       const preferred = scored[0]!.step;
       const artifactId = `artifact-step-${preferred.sha256.slice(0, 16)}`;
       const stored = await this.o.artifactLifecycle.storeAndActivate({
@@ -1127,7 +1160,12 @@ export class GenericCatalogPipeline {
       }
     }
     const rank = (candidate: EcadCandidate): number => Math.min(...candidate.plans.map((plan) => ["kicad", "eagle", "gerber", "altium"].indexOf(plan.format)));
-    state.ecadCandidates = found.sort((a, b) => rank(a) - rank(b));
+    // Within a format, the discovery ranking decides (most specific file name first, accessories last).
+    const order = (candidate: EcadCandidate): number => {
+      const index = state.cadOrder.indexOf(candidate.doc.source.locator);
+      return index < 0 ? state.cadOrder.length : index;
+    };
+    state.ecadCandidates = found.sort((a, b) => rank(a) - rank(b) || order(a) - order(b));
     return state.ecadCandidates;
   }
 
@@ -1309,6 +1347,21 @@ export class GenericCatalogPipeline {
     return { artifactId: stored.artifact.id, provenanceId, bytes: stored.artifact.byte_size };
   }
 
+  /**
+   * Members a design needs: the plan members plus, for single-file designs, the 3D models (STEP/WRL) delivered in
+   * the same archive folder, so archive-local `${KIPRJMOD}` model references resolve in the native KiCad export.
+   */
+  private designMemberSet(archive: Uint8Array, plan: EcadDesignPlan): Set<string> {
+    const wanted = new Set(plan.members);
+    if (plan.format === "gerber" || plan.mainFile === null) return wanted;
+    const folder = plan.mainFile.includes("/") ? plan.mainFile.slice(0, plan.mainFile.lastIndexOf("/") + 1) : "";
+    try {
+      const models = listZipMembers(archive, this.zipLimits()).filter((name) => name.startsWith(folder) && /\.(?:step|stp|wrl)$/iu.test(name));
+      for (const name of models.slice(0, 400)) wanted.add(name);
+    } catch { /* plan members only */ }
+    return wanted;
+  }
+
   private ecadEntityId(ctx: OrchestrationContext, designator: string): string {
     return `entity-${short(`${ctx.analysisVersionId}|ecad|${designator}`)}`;
   }
@@ -1323,7 +1376,7 @@ export class GenericCatalogPipeline {
         let files: Array<{ name: string; bytes: Uint8Array }>;
         try {
           files = candidate.zip
-            ? extractZipMembers(archive, this.zipLimits(), new Set(plan.members)).map((member) => ({ name: member.name, bytes: member.bytes }))
+            ? extractZipMembers(archive, this.zipLimits(), this.designMemberSet(archive, plan)).map((member) => ({ name: member.name, bytes: member.bytes }))
             : [{ name: candidate.fileName!, bytes: archive }];
         } catch (error) {
           warnings.push({ code: "ecad_member_extraction_failed", message: error instanceof Error ? error.message : "ECAD archive could not be read" });
@@ -1877,7 +1930,10 @@ export class GenericCatalogPipeline {
     const scope = state.scope!.applicability;
     const entryId = resolveEntryId(this.o.connection, scope, state.views.es.catalog_entry_id);
     if (entryId !== state.views.es.catalog_entry_id) {
-      state.views = { es: this.buildViewer(ctx, state, entryId, "es"), en: this.buildViewer(ctx, state, entryId, "en") };
+      // Rebuilding the projections must not drop the presentation computed after GLB validation.
+      const presentation = state.views.es.presentation;
+      const rebuilt = { es: this.buildViewer(ctx, state, entryId, "es"), en: this.buildViewer(ctx, state, entryId, "en") };
+      state.views = presentation === undefined ? rebuilt : { es: attachPresentation(rebuilt.es, presentation), en: attachPresentation(rebuilt.en, presentation) };
     }
     const existing = this.catalogs.getEntry(entryId);
     const publishedAt = this.now();

@@ -114,12 +114,30 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function safeName(raw: string): string {
+/**
+ * Normalized ZIP entry name, as Python's zipfile does for extraction (ITC inspect-technical): backslashes become
+ * "/", "./" and repeated "/" are dropped, and a trailing "/" marks a directory. Real traversal is still rejected:
+ * absolute paths, drive letters, ".." segments, and control characters. Returns null for directory entries.
+ */
+export function normalizeZipEntryName(raw: string): string | null {
   const name = raw.replaceAll("\\", "/");
-  if (name.length === 0 || name.startsWith("/") || /^[A-Za-z]:/u.test(name)) throw new Error("ZIP entry path is absolute");
-  if (name.endsWith("/")) return name;
-  if (name.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) throw new Error("ZIP entry path contains traversal or empty segments");
-  return name;
+  if (name.length === 0) throw new Error("ZIP entry path is empty");
+  if (name.startsWith("/") || /^[A-Za-z]:/u.test(name)) throw new Error("ZIP entry path is absolute");
+  if (/[\u0000-\u001f]/u.test(name)) throw new Error("ZIP entry path contains control characters");
+  const segments = name.split("/").filter((segment) => segment !== "" && segment !== ".");
+  if (segments.some((segment) => segment === "..")) throw new Error("ZIP entry path contains traversal");
+  if (name.endsWith("/") || segments.length === 0) return null;
+  return segments.join("/");
+}
+
+/** Resource-fork and metadata entries that archive tools add; never design content. */
+export function isZipMetadataEntry(name: string): boolean {
+  return /(?:^|\/)__MACOSX\//u.test(name) || /(?:^|\/)\._/u.test(name) || /(?:^|\/)\.DS_Store$/u.test(name) || /(?:^|\/)Thumbs\.db$/iu.test(name);
+}
+
+/** Entry names decoded as UTF-8 (flag bit 11, and what most tools write); ASCII names are unaffected. */
+function decodeEntryName(bytes: Uint8Array, _flags: number): string {
+  return Buffer.from(bytes).toString("utf8");
 }
 
 function centralDirectory(input: Uint8Array, limits: ZipLimits): CentralEntry[] {
@@ -149,11 +167,12 @@ function centralDirectory(input: Uint8Array, limits: ZipLimits): CentralEntry[] 
     const commentLength = view.getUint16(cursor + 32, true);
     const end = cursor + 46 + nameLength + extraLength + commentLength;
     if (end > input.byteLength || (flags & 1) !== 0 || ![0, 8].includes(method)) throw new Error("ZIP entry is encrypted, unsupported, or truncated");
-    const name = safeName(Buffer.from(input.subarray(cursor + 46, cursor + 46 + nameLength)).toString("utf8"));
+    const name = normalizeZipEntryName(decodeEntryName(input.subarray(cursor + 46, cursor + 46 + nameLength), flags));
     const uncompressed = view.getUint32(cursor + 24, true);
     declared += uncompressed;
     if (declared > limits.maxTotalBytes) throw new Error("ZIP declared output exceeds the byte limit");
-    if (!name.endsWith("/")) {
+    if (name !== null && !isZipMetadataEntry(name)) {
+      if (result.some((entry) => entry.name === name)) throw new Error(`ZIP has two entries that normalize to ${name}`);
       result.push({ name, method, crc: view.getUint32(cursor + 16, true), compressed: view.getUint32(cursor + 20, true), uncompressed, local: view.getUint32(cursor + 42, true) });
     }
     cursor = end;

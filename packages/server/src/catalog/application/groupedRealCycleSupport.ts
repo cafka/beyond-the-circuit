@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
+import { isZipMetadataEntry, normalizeZipEntryName } from "../infrastructure/ecad/ecadFormats";
 import {
   SourceCandidateSchema,
   SourceRecordSchema,
@@ -11,7 +12,7 @@ import {
 const EOCD = 0x06054b50;
 const CENTRAL = 0x02014b50;
 const LOCAL = 0x04034b50;
-const MAX_ENTRIES = 64;
+const MAX_ENTRIES = 2_000;
 
 export interface ExtractedStep {
   readonly name: string;
@@ -75,17 +76,13 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function safeEntryName(raw: string): string {
-  const name = raw.replaceAll("\\", "/");
-  if (name.length === 0 || name.startsWith("/") || /^[A-Za-z]:/.test(name)) throw new Error("ZIP entry path is absolute");
-  const segments = name.split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    throw new Error("ZIP entry path contains traversal or empty segments");
-  }
-  return name;
-}
+/** Most STEP entries extracted from one archive (board, assemblies, variants); the caller ranks them. */
+const MAX_STEP_ENTRIES = 8;
 
-/** Extracts at most three STEP entries after validating the central directory, paths, sizes, methods, and CRCs. */
+/**
+ * Extracts STEP entries after validating the central directory, paths, sizes, methods, and CRCs. Directory entries,
+ * "./" prefixes and repeated separators are normalized like Python's zipfile (ITC); traversal is still rejected.
+ */
 export function extractStepEntries(
   input: Uint8Array,
   limits: { readonly maxArchiveBytes: number; readonly maxTotalBytes: number; readonly maxEntries?: number },
@@ -124,10 +121,12 @@ export function extractStepEntries(
     const local = view.getUint32(cursor + 42, true);
     const end = cursor + 46 + nameLength + extraLength + commentLength;
     if (end > input.byteLength || (flags & 1) !== 0 || ![0, 8].includes(method)) throw new Error("ZIP entry is encrypted, unsupported, or truncated");
-    const name = safeEntryName(Buffer.from(input.subarray(cursor + 46, cursor + 46 + nameLength)).toString("utf8"));
+    const name = normalizeZipEntryName(Buffer.from(input.subarray(cursor + 46, cursor + 46 + nameLength)).toString("utf8"));
     totalDeclared += uncompressed;
     if (totalDeclared > limits.maxTotalBytes) throw new Error("ZIP declared output exceeds the approved byte limit");
-    if (/\.(?:step|stp)$/i.test(name) && selected.length < 3) selected.push({ name, method, crc, compressed, uncompressed, local });
+    if (name !== null && !isZipMetadataEntry(name) && /\.(?:step|stp)$/i.test(name) && selected.length < MAX_STEP_ENTRIES) {
+      selected.push({ name, method, crc, compressed, uncompressed, local });
+    }
     cursor = end;
   }
   if (selected.length === 0) throw new Error("ZIP contains no STEP resource");

@@ -50,6 +50,12 @@ import {
   SystemRetrievalClock,
 } from "../src/catalog/infrastructure/retrieval/httpResourceRetriever";
 import {
+  DEFAULT_DISCOVERY_POLICY,
+  alnumTokens,
+  crawlOfficialDiscovery,
+  type CrawlPage,
+} from "../src/catalog/infrastructure/retrieval/adapters/officialDiscovery";
+import {
   calculateRequestHeaderProfileChecksum,
   requestHeaderProfileReference,
   validatePublicHtmlRequestHeaderProfile,
@@ -145,6 +151,114 @@ async function main(): Promise<void> {
     return { bytes, sha256: verified.sha256, mediaType: verified.media_type };
   };
 
+  const ANY_MEDIA = [
+    "text/html", "application/xhtml+xml", "application/pdf", "application/zip", "application/x-zip-compressed", "model/step",
+    "application/step", "application/octet-stream", "application/json", "text/plain", "application/xml", "text/xml",
+    "image/png", "image/jpeg", "image/webp",
+  ];
+
+  /** Complementary official resources (extra STEP graphics, ECAD designs) through the same crawl and retriever as new boards. */
+  const discoverComplements = async (input: {
+    pages: ReadonlyArray<{ source: SourceRecord; artifactId: string }>;
+    successorId: string; seed: string; baseLocators: ReadonlySet<string>; baseInputSha: string | null;
+  }): Promise<{ graphics: GraphicsCandidate[]; designs: DesignCandidate[]; log: string[] }> => {
+    const template = input.pages[0]!.source;
+    const scope = template.applicability;
+    const model = scope.commercial_model;
+    if (model === null || model === undefined) return { graphics: [], designs: [], log: ["skipped: no commercial model in the identity"] };
+    const domains = [...new Set(input.pages.map((page) => new URL(page.source.locator).hostname.toLowerCase()))];
+    const ownerHints = [template.publisher.replace(/[^A-Za-z0-9]/gu, ""), ...alnumTokens(template.publisher), ...domains.map((domain) => domain.replace(/^www\./u, "").split(".")[0] ?? "")];
+    const seeds: CrawlPage[] = [];
+    for (const page of input.pages) {
+      try {
+        const stored = await bytesOf(page.artifactId);
+        seeds.push({ locator: page.source.locator, mediaType: stored.mediaType, byteSize: stored.bytes.byteLength, bytes: async () => stored.bytes });
+      } catch { /* unreadable seed is skipped */ }
+    }
+    const fetched = new Map<string, { sourceId: string; attemptId: string; artifactId: string; sha256: string; bytes: Uint8Array }>();
+    const log: string[] = [];
+    const crawl = await crawlOfficialDiscovery({
+      manufacturer: scope.manufacturer, model, variant: scope.physical_variant, publisherDomains: domains, ownerHints, seeds,
+      identifiers: [scope.sku].filter((value): value is string => typeof value === "string"),
+      policy: DEFAULT_DISCOVERY_POLICY, initialRequests: seeds.length,
+    }, {
+      now: () => Date.now(),
+      zipStepMembers: (bytes) => {
+        try { return listZipMembers(bytes, ZIP_LIMITS).filter((name) => /\.(?:step|stp)$/iu.test(name) && !/(?:^|\/)__MACOSX\//u.test(name) && !/(?:^|\/)\._/u.test(name)); } catch { return []; }
+      },
+      zipEcadMembers: (bytes) => { try { return ecadMemberNames(listZipMembers(bytes, ZIP_LIMITS)); } catch { return []; } },
+      fetchPage: async (request) => {
+        try {
+          const copyId = `src-presentation-${digest(`${input.successorId}|${request.locator}`).slice(0, 16)}`;
+          const copy = sources.getById(copyId) ?? sources.save(SourceRecordSchema.parse({
+            ...template, id: copyId, analysis_version_id: input.successorId, locator: request.locator,
+            resource_kind: request.resourceKind, created_at: now(), accessed_at: null, retrieval_result: null,
+          }));
+          const candidate = SourceCandidateSchema.parse({
+            schema_version: copy.schema_version, id: copy.id, publisher: copy.publisher, official: true, locator: copy.locator,
+            resource_kind: copy.resource_kind, publication_date: null, applicability: copy.applicability,
+            discovery_basis: [`complementary discovery from ${request.parent}`, ...request.basis.map((entry) => entry.slice(0, 300))].slice(0, 6),
+          });
+          const profile = transparentProfile(copy.publisher);
+          const retriever = new HttpResourceRetriever({
+            connection, budgetGuard: new DenyAllBudgetGuard(), artifactLifecycle: lifecycle, recorder,
+            dnsResolver: new NodeDnsResolver(), transport: new NodeHttpsTransport(), clock: new SystemRetrievalClock(), nextId: randomUUID,
+            publisherPolicies: [{ publisher: copy.publisher, allowedHostnames: [new URL(copy.locator).hostname.toLowerCase()], allowedPorts: [443] }] as never,
+            hardLimits: LIMITS,
+          });
+          const key = digest(`${copyId}|${randomUUID()}`).slice(0, 16);
+          const result = await retriever.retrieve({
+            source: copy,
+            adapterLocator: bindAdapterProducedResourceLocator({ candidate: candidate as never, source: copy, adapterId: TOOL.id, adapterVersion: TOOL.version }),
+            requestHeaderProfile: profile,
+            publicOperation: { mode: "public_https", limits: LIMITS, format: ANY_MEDIA[0]!, requestHeaderProfile: requestHeaderProfileReference(profile) },
+            operationKind: "resource_retrieval",
+            operationId: `${input.successorId}:retrieve:${key}`, correlationId: `refine-appearance-${input.seed}`, analysisVersionId: input.successorId,
+            attemptId: `att-${key}`, artifactId: `art-${key}`, provenanceId: `prov-${key}`, artifactLinkId: `lnk-${key}`,
+            acceptedMediaTypes: ANY_MEDIA,
+          } as never, AbortSignal.timeout(LIMITS.operation_timeout_ms));
+          if (!result.ok || result.artifact.byte_size === 0) return null;
+          const stored = await bytesOf(result.artifact.id);
+          fetched.set(request.locator, { sourceId: copy.id, attemptId: result.attempt.id, artifactId: result.artifact.id, sha256: stored.sha256, bytes: stored.bytes });
+          return { locator: request.locator, mediaType: stored.mediaType, byteSize: stored.bytes.byteLength, bytes: async () => stored.bytes };
+        } catch {
+          return null;
+        }
+      },
+    }, AbortSignal.timeout(DEFAULT_DISCOVERY_POLICY.maxRunMs));
+    log.push(`crawl: ${crawl.stats.requests} requests, ${crawl.stats.assetsFound} assets, stopped by ${crawl.stats.stoppedBy ?? "none"}`);
+
+    const graphics: GraphicsCandidate[] = [];
+    const designs: DesignCandidate[] = [];
+    for (const asset of crawl.cad) {
+      const item = fetched.get(asset.locator);
+      if (!asset.fetched || !asset.usable || item === undefined || input.baseLocators.has(asset.locator)) continue;
+      const ref: PresentationSourceRef = {
+        sourceId: item.sourceId, attemptId: item.attemptId, locator: asset.locator, artifactId: item.artifactId, sha256: item.sha256,
+        label: decodeURIComponent(new URL(asset.locator).pathname.split("/").pop() ?? ""),
+      };
+      if (holdsSingleStep(item.bytes)) { graphics.push({ ...ref, bytes: item.bytes }); log.push(`step candidate: ${asset.locator}`); }
+      let plans: EcadDesignPlan[] = [];
+      let fileName: string | null = null;
+      try {
+        if (isZip(item.bytes)) plans = selectEcadDesigns(ecadMemberNames(listZipMembers(item.bytes, ZIP_LIMITS)).map((name) => ({ name })));
+        else {
+          fileName = decodeURIComponent(new URL(asset.locator).pathname).split("/").pop() ?? "";
+          if (ECAD_DESIGN_FILE_PATTERN.test(fileName)) plans = selectEcadDesigns([{ name: fileName, head: item.bytes.slice(0, 4096) }]);
+        }
+      } catch { plans = []; }
+      const plan = plans[0];
+      if (plan === undefined || designs.length >= 2) continue;
+      const files = fileName === null
+        ? extractZipMembers(item.bytes, ZIP_LIMITS, new Set(plan.members)).map((member) => ({ name: member.name, bytes: member.bytes }))
+        : [{ name: fileName, bytes: item.bytes }];
+      designs.push({ ref, format: plan.format, files, mainFile: plan.mainFile });
+      log.push(`design candidate (${plan.format}): ${asset.locator}`);
+    }
+    log.push(`photos retrieved: ${crawl.documents.filter((document) => document.kind === "image").length}`);
+    return { graphics, designs, log };
+  };
+
   const rows = connection.prepare(`
     SELECT entry.id AS entry_id, entry.active_analysis_version_id AS version_id
       FROM catalog_entries AS entry
@@ -186,8 +300,14 @@ async function main(): Promise<void> {
       // Official CAD resources recorded in the published analysis chain (newest first, one per locator).
       const byLocator = new Map<string, { source: SourceRecord; artifactId: string | null; attemptId: string | null }>();
       let cursor: string | null = activeId;
+      // Official non-CAD pages already stored (entry pages): seeds for automatic complementary discovery.
+      const officialPages = new Map<string, { source: SourceRecord; artifactId: string }>();
       for (let depth = 0; cursor !== null && depth < 8; depth += 1) {
         for (const aggregate of sources.listByAnalysis(cursor)) {
+          if (aggregate.source.official && aggregate.source.resource_kind !== "cad") {
+            const okPage = [...aggregate.attempts].reverse().find((attempt) => attempt.result === "ok" && attempt.artifact_id !== null);
+            if (okPage?.artifact_id != null && !officialPages.has(aggregate.source.locator)) officialPages.set(aggregate.source.locator, { source: aggregate.source, artifactId: okPage.artifact_id });
+          }
           if (aggregate.source.resource_kind !== "cad" || !aggregate.source.official) continue;
           const ok = [...aggregate.attempts].reverse().find((attempt) => attempt.result === "ok" && attempt.artifact_id !== null);
           const known = byLocator.get(aggregate.source.locator);
@@ -299,6 +419,21 @@ async function main(): Promise<void> {
           }
         }
         line.fetched = fetched;
+      }
+
+      // No complementary resources registered: discover them from the board identity (official pages already stored as seeds).
+      if (apply && graphicsCandidates.length === 0 && designs.length === 0 && route === "official_step" && officialPages.size > 0) {
+        ensureSuccessor();
+        try {
+          const found = await discoverComplements({
+            pages: [...officialPages.values()], successorId, seed, baseLocators, baseInputSha,
+          });
+          graphicsCandidates.push(...found.graphics);
+          designs.push(...found.designs);
+          line.discovery = found.log;
+        } catch (error) {
+          line.discovery = `failed: ${error instanceof Error ? error.message : "error"}`.slice(0, 300);
+        }
       }
 
       const computed = await stage.compute({

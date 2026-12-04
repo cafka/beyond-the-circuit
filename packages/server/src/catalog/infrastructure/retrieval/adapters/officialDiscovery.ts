@@ -40,10 +40,32 @@ export const DEFAULT_DISCOVERY_POLICY: DiscoveryPolicy = {
 
 // ------------------------------------------------------------------ names and variants
 
+const REVISION_WORDS = new Set(["rev", "revision", "r"]);
+
+/**
+ * Lowercase alphanumeric tokens. Revision designators are canonical: "R3", "Rev3", "Rev. 3" and "Revision 3" all
+ * become `r 3`, so commercial names, URLs and file names that spell the same revision differently still match.
+ */
 export function alnumTokens(value: string): string[] {
-  return value.normalize("NFKC").toLowerCase()
+  // CamelCase file and folder names ("CoralDevBoardMicro.step") split into words, as in ITC discovery.
+  const tokens = value.normalize("NFKC").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2").toLowerCase()
     .replace(/(\d)([a-z])/gu, "$1 $2").replace(/([a-z])(\d)/gu, "$1 $2")
     .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return tokens.map((token, index) => REVISION_WORDS.has(token) && /^\d+$/u.test(tokens[index + 1] ?? "") ? "r" : token);
+}
+
+/** Compact form of an identifier (SKU, part number) for containment checks: "A000066" matches "A000066-cad-files.zip". */
+export function compactIdentifier(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** True when a distinctive identifier (at least 5 characters with letters and digits) appears in the text. */
+export function identifierMentioned(identifiers: readonly string[], text: string): boolean {
+  const haystack = compactIdentifier(text);
+  return identifiers.some((identifier) => {
+    const compact = compactIdentifier(identifier);
+    return compact.length >= 5 && /\p{L}/u.test(compact) && /\p{N}/u.test(compact) && haystack.includes(compact);
+  });
 }
 
 /** Distinctive model tokens: model words not already in the manufacturer name. */
@@ -97,7 +119,8 @@ export function variantCompatibility(variant: string | null, text: string): { re
 
 // ------------------------------------------------------------------ link extraction
 
-export type DiscoveryLinkSource = "anchor" | "attribute" | "srcset" | "meta_refresh" | "js_redirect" | "embedded_json";
+/** `data_payload`: the page's own JSON data (preloaded fetch payload of a static-site framework), never another page. */
+export type DiscoveryLinkSource = "anchor" | "attribute" | "srcset" | "meta_refresh" | "js_redirect" | "embedded_json" | "data_payload";
 
 export interface DiscoveryLink {
   readonly url: string;
@@ -137,7 +160,23 @@ function srcsetUrls(value: string): string[] {
 }
 
 function unescapeJson(value: string): string {
-  return value.replace(/\\\//gu, "/").replace(/\\u0026/giu, "&").replace(/\\u002f/giu, "/");
+  // Also one level of nested escaping (JS/MDX source stored as a JSON string): \" and \\/ become " and /.
+  return value.replace(/\\+\//gu, "/").replace(/\\u0026/giu, "&").replace(/\\u002f/giu, "/").replace(/\\u0022/giu, "\"").replace(/\\+"/gu, "\"");
+}
+
+const JSON_ASSET_EXTENSIONS = "step|stp|zip|pdf|dxf|iges|igs|glb|stl|kicad_pcb|brd|pcbdoc|png|jpe?g|webp";
+
+/** URLs inside JSON text: absolute HTTPS, and quoted root-relative or relative paths that end in a document/CAD extension. */
+function jsonLinks(json: string, add: (raw: string, text: string, source: DiscoveryLinkSource) => void): void {
+  const text = unescapeJson(json);
+  for (const match of text.matchAll(/https:\/\/[^\s"'\\<>()]+/giu)) add(match[0].replace(/[.,;]+$/u, ""), "", "embedded_json");
+  const quoted = new RegExp(`["'(]((?:\\.{0,2}\\/)?[^"'\\s<>()]+\\.(?:${JSON_ASSET_EXTENSIONS}))(?:[?#][^"'\\s<>()]*)?["')]`, "giu");
+  for (const match of text.matchAll(quoted)) if (!/^[a-z][a-z0-9+.-]*:/iu.test(match[1]!)) add(match[1]!, "", "embedded_json");
+}
+
+function looksLikeJson(text: string): boolean {
+  const head = text.trimStart().slice(0, 1);
+  return head === "{" || head === "[";
 }
 
 /**
@@ -156,15 +195,35 @@ export function extractDiscoveryLinks(htmlInput: string | Uint8Array, baseLocato
     if (previous === undefined || (previous.text.length === 0 && text.length > 0)) found.set(url, { url, text, source });
   };
 
+  // A JSON document (a page's data payload or an API listing): only URLs and asset paths it names.
+  if (looksLikeJson(html)) {
+    jsonLinks(html, add);
+    return [...found.values()];
+  }
+
+  // Static-site frameworks that load the page content as JSON after the HTML shell. The payload is the same page's
+  // data, so it inherits the page identity. Gatsby: <div id="___gatsby"> + /page-data/<path>/page-data.json.
+  if (/\bid\s*=\s*["']___gatsby["']/u.test(html)) {
+    try {
+      const path = new URL(baseLocator).pathname.replace(/\/+$/u, "");
+      add(`/page-data${path.length === 0 ? "/index" : path}/page-data.json`, "", "data_payload");
+    } catch { /* invalid base: no payload */ }
+  }
+  for (const link of html.matchAll(/<link\b[^>]*>/giu)) {
+    const tag = link[0];
+    if (!/\bas\s*=\s*["']?fetch\b/iu.test(tag) || !/\brel\s*=\s*["']?(?:preload|prefetch)\b/iu.test(tag)) continue;
+    const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/iu.exec(tag);
+    const raw = href?.[1] ?? href?.[2];
+    if (raw !== undefined && /\.json(?:[?#]|$)/iu.test(raw)) add(raw, "", "data_payload");
+  }
+
   // Script bodies: literal redirects and embedded JSON. Never evaluated.
   const scriptPattern = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/giu;
   for (let script = scriptPattern.exec(html); script !== null; script = scriptPattern.exec(html)) {
     const attributes = script[1] ?? "";
     const body = script[2] ?? "";
     if (/type\s*=\s*["']?application\/(?:ld\+)?json/iu.test(attributes) || /id\s*=\s*["']?__NEXT_DATA__/iu.test(attributes)) {
-      const json = unescapeJson(body);
-      for (const match of json.matchAll(/https:\/\/[^\s"'\\<>]+/giu)) add(match[0], "", "embedded_json");
-      for (const match of json.matchAll(/"(\/[^"\s\\]+\.(?:step|stp|zip|pdf|dxf|iges|igs|glb|stl))"/giu)) add(match[1]!, "", "embedded_json");
+      jsonLinks(body, add);
       continue;
     }
     for (const match of body.matchAll(/\b(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=\s*["']([^"'\s]+)["']/giu)) add(match[1]!, "", "js_redirect");
@@ -239,6 +298,12 @@ export type AssetKind = "step" | "ecad" | "cad" | "zip" | "schematic" | "pinout"
 const OTHER_CAD = /\.(?:dxf|iges|igs|stl|obj|glb|gltf|sldprt|sldasm|x_t|f3d|3mf|brep|fcstd)$/iu;
 const ARCHIVE = /\.(?:zip|7z|rar|tar|tgz|gz|bz2|xz)$/iu;
 const IMAGE = /\.(?:png|jpe?g|webp|svg|gif|avif)$/iu;
+/** Documentation links of a product page (ITC discovery.mjs related-document crawl). */
+const RELATED_DOCUMENT_WORDS = /\b(?:docs?|documentation|datasheet|spec(?:s|ifications?)?|design|downloads?|schematics?|mechanical|hardware|electricals?|get[\s_-]*started)\b/iu;
+
+/** Maximum official product photos fetched per run. */
+export const MAX_OFFICIAL_IMAGES = 4;
+const OFFICIAL_PHOTO_HINT = /\b(?:front|back|rear|top|bottom|reverse|obverse|board|product|hero|anverso|reverso)\b/iu;
 export const CAD_WORDS = /\b(?:step|stp|cad|3d|mechanical|dxf|enclosure|design[\s_-]*files?)\b/iu;
 
 function decodedPath(url: string): string {
@@ -270,7 +335,7 @@ export function assetResourceKind(kind: AssetKind): DiscoveryResourceKind | null
     case "step": case "ecad": case "cad": case "zip": return "cad";
     case "schematic": return "schematic";
     case "pinout": return "pinout";
-    case "datasheet": return "other";
+    case "datasheet": case "image": return "other";
     default: return null;
   }
 }
@@ -287,9 +352,11 @@ function formatRank(asset: Pick<CrawlAsset, "kind" | "stepMembers" | "ecadMember
 /** Orders CAD candidates: non-conflicting variant, STEP over other formats, model coverage, variant matches. */
 export function compareCadCandidates(a: CrawlAsset, b: CrawlAsset): number {
   return Number(a.variantConflict) - Number(b.variantConflict)
+    || Number(a.accessory === true) - Number(b.accessory === true)
     || Number(!a.usable) - Number(!b.usable)
     || formatRank(a) - formatRank(b)
     || b.coverage - a.coverage
+    || (a.extraWords ?? 0) - (b.extraWords ?? 0)
     || b.variantMatches - a.variantMatches
     || a.locator.localeCompare(b.locator);
 }
@@ -299,7 +366,11 @@ export function compareCadCandidates(a: CrawlAsset, b: CrawlAsset): number {
 export interface GithubRepoRef { readonly owner: string; readonly repo: string }
 
 /** Recognizes github.com repo links. `blob` links become raw URLs; other links yield a repo reference. */
-export function parseGithubLink(url: string): { readonly repo: GithubRepoRef; readonly raw: string | null } | null {
+/**
+ * Recognizes github.com repo links. `blob` links become raw URLs; other links yield a repository reference. A `tree`
+ * link names the folder the publisher pointed to; files inside it are in scope without repeating the board name.
+ */
+export function parseGithubLink(url: string): { readonly repo: GithubRepoRef; readonly raw: string | null; readonly folder: string | null } | null {
   let parsed: URL;
   try { parsed = new URL(url); } catch { return null; }
   if (parsed.hostname !== "github.com" && parsed.hostname !== "www.github.com") return null;
@@ -308,7 +379,14 @@ export function parseGithubLink(url: string): { readonly repo: GithubRepoRef; re
   const raw = (mode === "blob" || mode === "raw") && ref !== undefined && rest.length > 0
     ? `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${rest.join("/")}`
     : null;
-  return { repo: { owner, repo: repo.replace(/\.git$/u, "") }, raw };
+  let folder: string | null = null;
+  if (mode === "tree" && ref !== undefined && rest.length > 0) {
+    try {
+      const decoded = rest.map((part) => decodeURIComponent(part));
+      if (!decoded.some((part) => part === "." || part === ".." || part.length === 0)) folder = decoded.join("/");
+    } catch { folder = null; }
+  }
+  return { repo: { owner, repo: repo.replace(/\.git$/u, "") }, raw, folder };
 }
 
 export function githubTreeLocator(repo: GithubRepoRef): string {
@@ -371,6 +449,10 @@ export interface CrawlInput {
   /** Normalized names the publisher uses for its GitHub organization (publisher name tokens, domain labels). */
   readonly ownerHints: readonly string[];
   readonly seeds: readonly CrawlPage[];
+  /** Distinctive identifiers of the identity (SKU, part number). A page, link or file that names one matches fully. */
+  readonly identifiers?: readonly string[];
+  /** Official design repositories declared in the publisher registry; listed as if an official page linked them. */
+  readonly officialRepositories?: readonly string[];
   readonly policy: DiscoveryPolicy;
   readonly initialRequests?: number;
   readonly initialBytes?: number;
@@ -394,6 +476,39 @@ export interface CrawlAsset {
   ecadMembers: readonly string[] | null;
   /** Locator of the license file of the official repository the asset came from. Reference only; never fetched. */
   licenseLocator: string | null;
+  /** The file names an accessory (case, enclosure, add-on board...) that the identified model does not name. Never base geometry. */
+  accessory?: boolean;
+  /** File-name words beyond the model, manufacturer and format words; fewer means a more specific match. */
+  extraWords?: number;
+}
+
+/** Accessory words (ITC accessoryLink): a file that names one of them documents something other than the board itself. */
+const ACCESSORY_WORDS = new Set(["case", "enclosure", "housing", "shell", "cover", "lid", "bumper", "stand", "mount", "bracket", "holder", "printable", "addon", "accessory", "accessories"]);
+/** Format and packaging words that do not change what a file documents. */
+const FORMAT_WORDS = new Set([
+  "altium", "kicad", "eagle", "allegro", "orcad", "gerber", "gerbers", "pcb", "pcbdoc", "brd", "sch", "schematic", "schematics",
+  "layout", "step", "stp", "zip", "cad", "files", "file", "design", "designs", "model", "models", "mechanical", "drawing",
+  "3d", "d", "assembly", "board", "pdf", "r", "v", "rev", "revision", "hw", "hardware", "source", "sources", "electrical", "electricals",
+]);
+/** Component-library folders inside design repositories (ITC: parts, components, 3dmodels, footprints, packages3d, templates). */
+export const LIBRARY_FOLDER = /(?:^|\/)(?:parts|components|3d[\s_-]?models|footprints|packages3d|templates|libraries|libs?|[^/]*\.pretty)\//iu;
+
+/** True when a file or member name names an accessory (case, enclosure, add-on...) that the identity text does not name. */
+export function isAccessoryName(name: string, identityText: string): boolean {
+  const identity = new Set(alnumTokens(identityText));
+  return fileNameWords(`https://member.invalid/${encodeURIComponent(name.split("/").pop() ?? name)}`).some((word) => ACCESSORY_WORDS.has(word) && !identity.has(word));
+}
+
+/** Words of the file name, with "add on" joined so it is recognized as one accessory word. */
+function fileNameWords(locator: string): string[] {
+  const name = decodedPath(locator).split("/").pop() ?? "";
+  const words = alnumTokens(name.replace(/\.[a-z0-9_]{1,10}$/iu, ""));
+  const joined: string[] = [];
+  for (let index = 0; index < words.length; index += 1) {
+    if (words[index] === "add" && words[index + 1] === "on") { joined.push("addon"); index += 1; continue; }
+    joined.push(words[index]!);
+  }
+  return joined;
 }
 
 export interface CrawlResult {
@@ -412,11 +527,15 @@ export interface CrawlResult {
   readonly trace: readonly string[];
 }
 
-interface FrontierPage { locator: string; coverage: number; stub: boolean; depth: number; parent: string; label: string; basis: string }
+interface FrontierPage { locator: string; coverage: number; stub: boolean; depth: number; parent: string; label: string; basis: string; inherited: number }
 
 function isHtmlMedia(mediaType: string): boolean {
   const media = mediaType.toLowerCase();
   return media.includes("html") || media.includes("xml");
+}
+
+function isJsonMedia(mediaType: string): boolean {
+  return mediaType.toLowerCase().includes("json");
 }
 
 function officialHost(hostname: string, domains: readonly string[]): boolean {
@@ -449,7 +568,7 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
   let treesFetched = 0;
   const visited = new Set(input.seeds.map((seed) => seed.locator));
   const assets = new Map<string, CrawlAsset>();
-  const repos = new Map<string, { repo: GithubRepoRef; parent: string }>();
+  const repos = new Map<string, { repo: GithubRepoRef; parent: string; folders: Set<string> }>();
   const approvedHosts = new Map<string, string>();
   const ownerHints = new Set(input.ownerHints.map((hint) => hint.toLowerCase().replace(/[^a-z0-9]/gu, "")).filter(Boolean));
 
@@ -473,9 +592,19 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
     if (asset.coverage > previous.coverage) previous.coverage = asset.coverage;
   };
 
-  const analyze = (page: CrawlPage, html: Uint8Array, depth: number, next: Map<string, FrontierPage>): void => {
+  const identifiers = (input.identifiers ?? []).filter((value) => value.trim().length > 0);
+  /** Words of the identity (model, manufacturer, variant, identifiers); they are never "extra" or "accessory" words. */
+  const identityWords = new Set([
+    ...alnumTokens(input.model), ...alnumTokens(input.manufacturer ?? ""), ...alnumTokens(input.variant ?? ""),
+    ...identifiers.flatMap((value) => alnumTokens(value)), ...input.ownerHints.flatMap((hint) => alnumTokens(hint)),
+  ]);
+  /** Model-name coverage, or full coverage when the text names a distinctive identifier (SKU) of the identity. */
+  const coverageOf = (text: string): number => identifierMentioned(identifiers, text) ? 1 : nameCoverage(tokens, text);
+
+  /** `inherited`: identity coverage of the page whose own data payload this is (0 for ordinary pages). */
+  const analyze = (page: CrawlPage, html: Uint8Array, depth: number, next: Map<string, FrontierPage>, inherited = 0): void => {
     const identity = pageIdentityText(html, page.locator);
-    const pageCoverage = nameCoverage(tokens, identity);
+    const pageCoverage = Math.max(coverageOf(identity), inherited);
     const verified = pageCoverage >= policy.minimumNameCoverage;
     const stub = html.byteLength < 4_000 && plainText(new TextDecoder("utf-8", { fatal: false }).decode(html)).length < 200;
     for (const link of extractDiscoveryLinks(html, page.locator)) {
@@ -484,24 +613,49 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
       if (github !== null) {
         const owner = github.repo.owner.toLowerCase().replace(/[^a-z0-9]/gu, "");
         if (!ownerHints.has(owner)) continue;
-        if (github.raw !== null && ["step", "ecad"].includes(classifyAsset(github.raw, link.text))) {
-          addAsset(makeAsset(github.raw, "step", page.locator, link.text, verified, pageCoverage, `official GitHub repository ${github.repo.owner}/${github.repo.repo} linked from ${page.locator}`, "raw.githubusercontent.com"));
+        const rawKind = github.raw === null ? null : classifyAsset(github.raw, link.text);
+        if (github.raw !== null && rawKind !== null && ["step", "ecad", "zip"].includes(rawKind)) {
+          addAsset(makeAsset(github.raw, rawKind, page.locator, link.text, verified, pageCoverage, `official GitHub repository ${github.repo.owner}/${github.repo.repo} linked from ${page.locator}`, "raw.githubusercontent.com"));
         } else {
-          repos.set(`${github.repo.owner}/${github.repo.repo}`.toLowerCase(), { repo: github.repo, parent: page.locator });
+          const key = `${github.repo.owner}/${github.repo.repo}`.toLowerCase();
+          const entry = repos.get(key) ?? { repo: github.repo, parent: page.locator, folders: new Set<string>() };
+          // ITC repositoryFileScope: a linked folder whose own name documents the board scopes every file inside it.
+          if (github.folder !== null && coverageOf(github.folder) >= policy.minimumNameCoverage) entry.folders.add(github.folder);
+          repos.set(key, entry);
         }
         continue;
       }
       const official = officialHost(url.hostname, input.publisherDomains);
       const kind = classifyAsset(link.url, link.text);
-      if (kind === "image") continue;
+      if (kind === "image") {
+        // Official product photos (front/rear of the board) only from official hosts of a verified or name-matching page.
+        const imageText = assetText(link.url, link.text);
+        const named = coverageOf(imageText) >= policy.minimumNameCoverage;
+        if (official && (named || (verified && OFFICIAL_PHOTO_HINT.test(imageText)))) {
+          addAsset(makeAsset(link.url, "image", page.locator, link.text, verified, pageCoverage, `official photo linked from ${page.locator}`, null));
+        }
+        continue;
+      }
       if (kind === "page") {
         if (!official || depth + 1 > policy.maxDepth) continue;
-        const coverage = nameCoverage(tokens, assetText(link.url, link.text));
+        // The page's own data payload carries the page identity; it is followed only from a verified page.
+        const payload = link.source === "data_payload" && verified;
+        const own = coverageOf(assetText(link.url, link.text));
+        const coverage = payload ? Math.max(own, pageCoverage) : own;
         const redirect = link.source === "meta_refresh" || link.source === "js_redirect";
-        if (coverage < policy.minimumNameCoverage && !(redirect && stub)) continue;
+        // ITC related-document crawl: from a verified product page, same-host documentation links (datasheet,
+        // design files, downloads) are followed even when they do not repeat the board name. They rank below
+        // name-matching pages and their own identity is checked again when analyzed.
+        const related = verified && url.hostname === new URL(page.locator).hostname && !payload
+          && RELATED_DOCUMENT_WORDS.test(`${decodedPath(link.url)} ${link.text}`);
+        if (coverage < policy.minimumNameCoverage && !(redirect && stub) && !related) continue;
         const previous = next.get(link.url);
         if (previous === undefined || coverage > previous.coverage) {
-          next.set(link.url, { locator: link.url, coverage, stub, depth: depth + 1, parent: page.locator, label: link.text, basis: `${link.source} link, name coverage ${coverage.toFixed(2)}` });
+          next.set(link.url, {
+            locator: link.url, coverage, stub, depth: depth + 1, parent: page.locator, label: link.text,
+            basis: payload ? `data payload of verified page ${page.locator} (identity coverage ${pageCoverage.toFixed(2)})` : `${link.source} link, name coverage ${coverage.toFixed(2)}`,
+            inherited: payload ? pageCoverage : 0,
+          });
         }
         continue;
       }
@@ -512,7 +666,7 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
         approveHost = url.hostname.toLowerCase();
         justification = `asset host ${approveHost} linked from verified official page ${page.locator} (identity coverage ${pageCoverage.toFixed(2)})`;
       }
-      const own = nameCoverage(tokens, assetText(link.url, link.text));
+      const own = coverageOf(assetText(link.url, link.text));
       if (own < policy.minimumNameCoverage && !verified) continue;
       if (kind === "zip" && own < policy.minimumNameCoverage && !CAD_WORDS.test(`${link.text} ${decodedPath(link.url)}`)) continue;
       addAsset(makeAsset(link.url, kind, page.locator, link.text, verified, pageCoverage, justification, approveHost));
@@ -520,23 +674,26 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
   };
 
   const makeAsset = (locator: string, kind: AssetKind, parent: string, label: string, verified: boolean, pageCoverage: number, justification: string, approveHost: string | null): CrawlAsset => {
-    const own = nameCoverage(tokens, assetText(locator, label));
+    const own = coverageOf(assetText(locator, label));
     const compat = variantCompatibility(input.variant, `${decodedPath(locator)} ${label}`);
+    const words = [...fileNameWords(locator), ...alnumTokens(label).filter((word) => ACCESSORY_WORDS.has(word))];
+    const accessory = words.some((word) => ACCESSORY_WORDS.has(word) && !identityWords.has(word));
+    const extraWords = new Set(fileNameWords(locator).filter((word) => !identityWords.has(word) && !FORMAT_WORDS.has(word) && !/^\d+$/u.test(word))).size;
     return {
       locator, kind, resourceKind: assetResourceKind(kind) ?? "other", parent, label, justification, approveHost,
       // A verified product page vouches for its own downloads, but a name-matching asset still outranks a nondescript one.
       coverage: own >= policy.minimumNameCoverage ? own : verified ? pageCoverage * 0.6 : own, variantConflict: compat.conflict, variantMatches: compat.matches,
-      fetched: false, usable: false, stepMembers: null, ecadMembers: null, licenseLocator: null,
+      fetched: false, usable: false, stepMembers: null, ecadMembers: null, licenseLocator: null, accessory, extraWords,
     };
   };
 
   // Breadth-first over official pages; the seeds are the already retrieved entry pages.
-  let level: Array<{ page: CrawlPage; depth: number }> = input.seeds.filter((seed) => isHtmlMedia(seed.mediaType)).map((page) => ({ page, depth: 0 }));
+  let level: Array<{ page: CrawlPage; depth: number; inherited: number }> = input.seeds.filter((seed) => isHtmlMedia(seed.mediaType)).map((page) => ({ page, depth: 0, inherited: 0 }));
   while (level.length > 0 && stoppedBy === null) {
     const next = new Map<string, FrontierPage>();
-    for (const { page, depth } of level) {
+    for (const { page, depth, inherited } of level) {
       if (!withinBudget()) break;
-      analyze(page, await page.bytes(), depth, next);
+      analyze(page, await page.bytes(), depth, next, inherited);
     }
     level = [];
     const ranked = [...next.values()].filter((entry) => !visited.has(entry.locator))
@@ -550,14 +707,25 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
         locator: entry.locator, role: "page", resourceKind: "product_page", parent: entry.parent, linkText: entry.label,
         basis: [`official page reached at depth ${entry.depth}: ${entry.basis}`], approveHost: null,
       });
-      if (fetched !== null && isHtmlMedia(fetched.mediaType)) level.push({ page: fetched, depth: entry.depth });
+      if (fetched !== null && (isHtmlMedia(fetched.mediaType) || (entry.inherited > 0 && isJsonMedia(fetched.mediaType)))) {
+        level.push({ page: fetched, depth: entry.depth, inherited: entry.inherited });
+      }
     }
   }
   const pageStop = stoppedBy;
 
+  // Registry-declared official repositories. The parent is the first retrieved entry page (its publisher's source).
+  const declaredParent = input.seeds[0]?.locator ?? null;
+  for (const declared of input.officialRepositories ?? []) {
+    const github = parseGithubLink(declared);
+    if (github === null || declaredParent === null) continue;
+    const key = `${github.repo.owner}/${github.repo.repo}`.toLowerCase();
+    if (!repos.has(key)) repos.set(key, { repo: github.repo, parent: declaredParent, folders: new Set<string>() });
+  }
+
   // Official GitHub repositories linked from official pages: tree listing through the API, files through raw URLs.
   if (pageStop === null || pageStop === "maxCandidatePages") {
-    for (const { repo, parent } of repos.values()) {
+    for (const { repo, parent, folders } of repos.values()) {
       if (treesFetched >= policy.maxRepositoryTrees) break;
       if (!withinBudget()) break;
       treesFetched += 1;
@@ -570,10 +738,13 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
       approvedHosts.set("api.github.com", justification);
       const listing = parseGithubTree(new TextDecoder().decode(await tree.bytes()));
       for (const path of listing.paths) {
+        // Component-library models (connectors, packages) are not the board; ITC excludes them the same way.
+        if (LIBRARY_FOLDER.test(path)) continue;
         const locator = rawGithubLocator(repo, path);
         const kind = classifyAsset(locator, path);
         if (assetResourceKind(kind) === null) continue;
-        const own = nameCoverage(tokens, path);
+        const inFolder = [...folders].some((folder) => path === folder || path.startsWith(`${folder}/`));
+        const own = inFolder ? 1 : coverageOf(path);
         if (own < policy.minimumNameCoverage) continue;
         approvedHosts.set("raw.githubusercontent.com", justification);
         const asset = makeAsset(locator, kind, parent, path, false, 0, justification, "raw.githubusercontent.com");
@@ -590,18 +761,16 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
   let cadFetches = 0;
   let totalFetches = 0;
   let winnerRank: number | null = null;
-  for (const asset of cadAssets) {
-    if (cadFetches >= policy.maxCadAssetFetches || totalFetches >= policy.maxAssets) break;
-    if (!withinBudget()) break;
-    if (winnerRank !== null && (formatRank(asset) > winnerRank || asset.variantConflict)) break;
-    cadFetches += 1;
+
+  /** Fetches one CAD candidate and records whether it holds STEP or native ECAD members. */
+  const fetchCadAsset = async (asset: CrawlAsset, role: "base" | "complement"): Promise<void> => {
     totalFetches += 1;
     if (asset.approveHost !== null) approvedHosts.set(asset.approveHost, asset.justification);
     const page = await fetchCounted({
       locator: asset.locator, role: "asset", resourceKind: "cad", parent: asset.parent, linkText: asset.label,
-      basis: [asset.justification, `CAD candidate ${asset.kind}, name coverage ${asset.coverage.toFixed(2)}`], approveHost: asset.approveHost,
+      basis: [asset.justification, `${role === "base" ? "CAD candidate" : "complementary CAD/ECAD candidate"} ${asset.kind}, name coverage ${asset.coverage.toFixed(2)}`], approveHost: asset.approveHost,
     });
-    if (page === null) continue;
+    if (page === null) return;
     asset.fetched = true;
     const data = page.byteSize > 0 && (asset.kind === "zip" || page.mediaType.toLowerCase().includes("zip")) ? await page.bytes() : null;
     if (data !== null) {
@@ -615,7 +784,7 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
       }
       if (asset.usable) {
         const names = asset.stepMembers !== null && asset.stepMembers.length > 0 ? members : (asset.ecadMembers ?? []);
-        asset.coverage = Math.max(asset.coverage, ...names.map((member) => nameCoverage(tokens, member)));
+        asset.coverage = Math.max(asset.coverage, ...names.map((member) => coverageOf(member)));
         const compat = variantCompatibility(input.variant, `${decodedPath(asset.locator)} ${asset.label} ${names.join(" ")}`);
         asset.variantConflict = compat.conflict;
         asset.variantMatches = compat.matches;
@@ -626,18 +795,52 @@ export async function crawlOfficialDiscovery(input: CrawlInput, ports: CrawlPort
     } else {
       asset.usable = asset.kind === "step" && !isHtmlMedia(page.mediaType);
     }
-    if (asset.usable && winnerRank === null) winnerRank = formatRank(asset);
+  };
+
+  // Phase 1, base geometry: the best candidates of the winning format. Stops fetching competitors once one is usable.
+  const baseFetched = new Set<CrawlAsset>();
+  let winnerCoverage = 0;
+  let winnerExtra = 0;
+  for (const asset of cadAssets) {
+    if (cadFetches >= policy.maxCadAssetFetches || totalFetches >= policy.maxAssets) break;
+    if (!withinBudget()) break;
+    // Accessories (cases, enclosures, add-on boards) are never the board's base geometry.
+    if (asset.accessory === true) continue;
+    if (winnerRank !== null && (formatRank(asset) > winnerRank || asset.variantConflict)) break;
+    // Once a base is usable, a file whose name adds words the identity lacks ("-Wireless-", "-PoE-") documents another variant.
+    if (winnerRank !== null && (asset.extraWords ?? 0) > winnerExtra) continue;
+    cadFetches += 1;
+    baseFetched.add(asset);
+    await fetchCadAsset(asset, "base");
+    if (asset.usable && winnerRank === null) { winnerRank = formatRank(asset); winnerCoverage = asset.coverage; winnerExtra = asset.extraWords ?? 0; }
   }
 
-  // Supporting documents: schematic, pinout, datasheet.
-  const documentOrder: Record<string, number> = { schematic: 0, pinout: 1, datasheet: 2 };
+  // Phase 2, complementary resources: a usable base model does not end the search. Other STEP files (graphics),
+  // native ECAD designs and their archives are fetched too, with their own budget. Variant conflicts stay excluded.
+  let complementFetches = 0;
+  for (const asset of cadAssets) {
+    if (winnerRank === null) break;
+    if (complementFetches >= policy.maxCadAssetFetches || totalFetches >= policy.maxAssets) break;
+    if (!withinBudget()) break;
+    if (baseFetched.has(asset) || asset.variantConflict || asset.kind === "cad" || asset.accessory === true) continue;
+    // A complement documents the same board: it may not match the identity worse than the base model did.
+    if (asset.coverage < winnerCoverage || (asset.extraWords ?? 0) > winnerExtra) continue;
+    complementFetches += 1;
+    await fetchCadAsset(asset, "complement");
+  }
+
+  // Supporting documents: schematic, pinout, datasheet (mechanical/dimension sheets), then official product photos.
+  const documentOrder: Record<string, number> = { schematic: 0, pinout: 1, datasheet: 2, image: 3 };
   const documents = [...assets.values()].filter((asset) => asset.resourceKind !== "cad")
     .sort((a, b) => (documentOrder[a.kind] ?? 9) - (documentOrder[b.kind] ?? 9) || b.coverage - a.coverage || a.locator.localeCompare(b.locator));
   let documentFetches = 0;
+  let imageFetches = 0;
   for (const asset of documents) {
-    if (documentFetches >= policy.maxDocumentPages || totalFetches >= policy.maxAssets) break;
+    const isImage = asset.kind === "image";
+    if (totalFetches >= policy.maxAssets) break;
+    if (isImage ? imageFetches >= MAX_OFFICIAL_IMAGES : documentFetches >= policy.maxDocumentPages) continue;
     if (!withinBudget()) break;
-    documentFetches += 1;
+    if (isImage) imageFetches += 1; else documentFetches += 1;
     totalFetches += 1;
     if (asset.approveHost !== null) approvedHosts.set(asset.approveHost, asset.justification);
     const page = await fetchCounted({

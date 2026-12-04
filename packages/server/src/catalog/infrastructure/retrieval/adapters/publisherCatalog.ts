@@ -24,6 +24,11 @@ export const PublisherRegistrySchema = z.strictObject({
     domains: z.array(z.string().trim().min(1).regex(/^[a-z0-9.-]+$/)).min(1),
     /** Official entry pages. {query} = URL-encoded commercial model, {model_slug} = hyphenated lowercase model, {model_short_slug} = same without the manufacturer words. */
     entry_urls: z.array(z.string().trim().min(1)),
+    /**
+     * Official design repositories of the publisher (https://github.com/<owner>/<repo>). They are listed like a
+     * repository linked from an official page; files still need to name the board (or sit in a folder that does).
+     */
+    repositories: z.array(z.string().trim().url().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/u)).optional(),
   })),
 });
 export type PublisherRegistry = z.infer<typeof PublisherRegistrySchema>;
@@ -102,6 +107,43 @@ function slug(value: string): string {
 }
 
 /**
+ * Model words without the manufacturer and registered publisher-name words, keeping the original spelling
+ * ("Arduino Uno Rev3" -> "uno-rev3"; "Coral Dev Board Micro" from publisher "Google Coral" -> "dev-board-micro").
+ */
+function shortSlug(publisherNames: readonly (string | null)[], model: string): string {
+  const drop = new Set(publisherNames.flatMap((name) => name === null ? [] : slug(name).split("-")));
+  const words = slug(model).split("-").filter((word) => word.length > 0);
+  const kept = words.filter((word) => !drop.has(word));
+  return (kept.length > 0 ? kept : words).join("-");
+}
+
+const REVISION_PATTERN = /(?<![\p{L}\p{N}])(?:rev(?:ision)?\.?|r)[\s_-]*(\d+(?:\.\d+)?)(?![\p{L}\p{N}])/iu;
+
+/**
+ * Equivalent spellings of the identified model that publishers use in URLs and titles. Only the revision designator
+ * changes ("R3", "Rev3"); when the identity has a PCB revision that the model name omits, the revision is appended.
+ * The identity itself is never changed, and every spelling is verified later against the page identity.
+ */
+export function modelSpellings(model: string, pcbRevision: string | null): string[] {
+  const out = [model];
+  const add = (value: string): void => { const trimmed = value.replace(/\s+/gu, " ").trim(); if (!out.includes(trimmed)) out.push(trimmed); };
+  const spell = (value: string): void => {
+    const match = REVISION_PATTERN.exec(value);
+    if (match === null) return;
+    const number = match[1]!;
+    for (const form of [`R${number}`, `Rev${number}`, `Rev ${number}`]) add(value.replace(REVISION_PATTERN, form));
+  };
+  spell(model);
+  const revision = pcbRevision === null ? null : REVISION_PATTERN.exec(pcbRevision);
+  if (revision !== null && REVISION_PATTERN.exec(model) === null) {
+    const extended = `${model} R${revision[1]}`;
+    add(extended);
+    spell(extended);
+  }
+  return out.slice(0, 6);
+}
+
+/**
  * Generic official-publisher discovery for boards with no versioned descriptor: emits only the
  * publisher's registered entry pages. Linked documents are discovered after retrieval from stored HTML.
  * It performs no network access and never claims the entry page documents the board.
@@ -121,28 +163,48 @@ export class RegistryEntryPageAdapter implements SourceAdapter {
     const publisher = findRegistryPublisher(this.registry, scope.manufacturer);
     if (publisher === null || scope.commercial_model === null) return [];
     const candidates: SourceCandidate[] = [];
+    const seen = new Set<string>();
+    const spellings = modelSpellings(scope.commercial_model, scope.pcb_revision);
     for (const [index, template] of publisher.entry_urls.entries()) {
-      const locator = template
-        .replaceAll("{query}", encodeURIComponent(scope.commercial_model))
-        .replaceAll("{model_slug}", slug(scope.commercial_model))
-        .replaceAll("{model_short_slug}", slug(modelTokens(scope.manufacturer, scope.commercial_model).join(" ")));
-      try {
-        const url = new URL(locator);
-        if (url.protocol !== "https:" || !publisher.domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) continue;
-      } catch {
-        continue;
+      // The tokenized short slug (previous behaviour) stays first; the spelling-preserving one follows.
+      const forms = spellings.flatMap((model, variantIndex) => [
+        { model, variantIndex, short: slug(modelTokens(scope.manufacturer, model).join(" ")) },
+        { model, variantIndex, short: shortSlug([scope.manufacturer], model) },
+        { model, variantIndex, short: shortSlug([scope.manufacturer, publisher.name, ...publisher.aliases], model) },
+      ]);
+      let emitted = 0;
+      for (const { model, variantIndex, short } of forms) {
+        if (emitted >= 4) break;
+        const locator = template
+          .replaceAll("{query}", encodeURIComponent(model))
+          .replaceAll("{model_slug}", slug(model))
+          .replaceAll("{model_short_slug}", short);
+        if (seen.has(locator)) continue;
+        try {
+          const url = new URL(locator);
+          if (url.protocol !== "https:" || !publisher.domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) continue;
+        } catch {
+          continue;
+        }
+        seen.add(locator);
+        const ordinal = emitted;
+        emitted += 1;
+        candidates.push(SourceCandidateSchema.parse({
+          schema_version: input.identity_scope.schema_version,
+          // The first locator of each template keeps its previous id.
+          id: `${this.id}:${slug(publisher.name)}:entry-${index + 1}${ordinal === 0 ? "" : `-alt-${ordinal}`}`,
+          publisher: publisher.name,
+          official: true,
+          locator,
+          resource_kind: "product_page",
+          publication_date: null,
+          applicability: scope,
+          discovery_basis: [
+            "registered official publisher entry page; availability and board relevance not verified",
+            ...(variantIndex === 0 ? [] : [`equivalent revision spelling of the identified model: "${model}"`]),
+          ],
+        }));
       }
-      candidates.push(SourceCandidateSchema.parse({
-        schema_version: input.identity_scope.schema_version,
-        id: `${this.id}:${slug(publisher.name)}:entry-${index + 1}`,
-        publisher: publisher.name,
-        official: true,
-        locator,
-        resource_kind: "product_page",
-        publication_date: null,
-        applicability: scope,
-        discovery_basis: ["registered official publisher entry page; availability and board relevance not verified"],
-      }));
     }
     return candidates;
   }

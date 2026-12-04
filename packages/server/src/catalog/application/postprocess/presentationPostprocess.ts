@@ -234,6 +234,7 @@ export class PresentationPostprocessStage {
       try {
         const classified = await classifyWithItc(this.o.runtime, input.glb.bytes);
         policyVersion = classified.policy;
+        if (classified.strictError !== null) audit.material_inventory = `tolerant reader used: ${classified.strictError}`;
         meshNodes = classified.inventory.nodes.filter((node) => node.mesh !== null).length;
         for (const item of classified.classes) {
           if (item.finish !== null && profile.finishes[item.finish] !== undefined) {
@@ -267,10 +268,9 @@ export class PresentationPostprocessStage {
       const after = await readOutputBytes(model, MAX_GLB_BYTES);
       if (sha256(after) !== input.glb.sha256) throw new ItcVisualError("enrichment_mutated_source_CAD", "A vendored step modified the working copy of the validated GLB");
 
-      if (classifiedCount === 0 && layers.length === 0) {
-        audit.outcome = "no_verified_improvement_previous_appearance_kept";
-        return { computation: null, audit };
-      }
+      // Finish and lighting do not depend on document retrieval: with no classified node and no layer the profile
+      // still ships lighting and the metal studio, and every unclassified node keeps its original material.
+      if (classifiedCount === 0 && layers.length === 0) audit.materials_note = "no_material_classified_original_materials_kept_lighting_applied";
 
       const usedFinishes = Object.fromEntries(materials.map((group) => [group.finish, profile.finishes[group.finish]!]));
       const verification: PresentationVerification = {

@@ -265,15 +265,32 @@ function addComponentNode(
   }
 }
 
-/** Resolve exact names only. Missing or duplicate roots/mappings reject the model. */
+/** userData key with the original glTF node name, before GLTFLoader sanitizes it. */
+export const GLTF_SOURCE_NAME_KEY = "btcGltfSourceName";
+
+/** Original glTF node name of a loaded object, or null when the loader recorded none. */
+export function sourceNodeName(node: Object3D): string | null {
+  const value = node.userData[GLTF_SOURCE_NAME_KEY];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * Resolve exact names only. Missing or duplicate roots/mappings reject the model.
+ * Names are the original glTF node names recorded at load time, so reserved characters (":") and repeated
+ * names are compared as the GLB stores them. Objects loaded without that record (other runtimes) use their name.
+ */
 export function resolveProjectionNodes(root: Object3D, projectionInput: ViewerProjection): ResolvedProjectionNodes {
   const projection = ViewerProjectionSchema.parse(projectionInput);
   const names = new Map<string, Object3D[]>();
+  let recorded = false;
+  root.traverse((node) => { if (sourceNodeName(node) !== null) recorded = true; });
   root.traverse((node) => {
-    if (node.name.length === 0) return;
-    const matches = names.get(node.name) ?? [];
+    // With recorded glTF names only glTF nodes are indexed; primitive meshes inside a node are not separate names.
+    const name = recorded ? sourceNodeName(node) : node.name;
+    if (name === null || name.length === 0) return;
+    const matches = names.get(name) ?? [];
     matches.push(node);
-    names.set(node.name, matches);
+    names.set(name, matches);
   });
 
   const resolved: ResolvedProjectionNodes = {
@@ -461,10 +478,15 @@ export const browserThreeJSRuntime: ThreeJSViewerRuntime = {
   parseGlb: (bytes) => new Promise((resolve, reject) => {
     new GLTFLoader().parse(bytes, "", (gltf) => {
       // glTF node indices let the presentation manifest address nodes without relying on (non-unique) names.
+      // GLTFLoader sanitizes names (PropertyBinding drops reserved characters such as ":" and adds suffixes to
+      // repeated names), so the original glTF node name is kept as well; projections refer to that name.
+      const jsonNodes = (gltf.parser.json as { nodes?: Array<{ name?: unknown }> }).nodes ?? [];
       for (const [object, association] of gltf.parser.associations) {
         const index = (association as { nodes?: number } | undefined)?.nodes;
         if (typeof index === "number" && (object as Object3D).isObject3D === true) {
           (object as Object3D).userData[GLTF_NODE_INDEX_KEY] = index;
+          const sourceName = jsonNodes[index]?.name;
+          if (typeof sourceName === "string" && sourceName.length > 0) (object as Object3D).userData[GLTF_SOURCE_NAME_KEY] = sourceName;
         }
       }
       resolve(gltf.scene);
@@ -875,10 +897,28 @@ export function ThreeJSViewer({
         };
 
         active.invalidate();
-        setState(Object.keys(loaded.resolved.faceRoots).length === 0 ? "unavailable" : "ready");
+        const resolvedFaces = Object.keys(loaded.resolved.faceRoots);
+        if (resolvedFaces.length === 0) {
+          // The model loaded but no declared face root was found in it: shown as "unavailable", not as an error.
+          console.warn("[viewer] no face root resolved; the model is not shown", {
+            glbArtifact: projection.glb_artifact?.id ?? null,
+            declaredFaceRoots: projection.face_roots,
+            availableFaces: projection.available_faces,
+          });
+        }
+        setState(resolvedFaces.length === 0 ? "unavailable" : "ready");
       } catch (error) {
         if (controller.signal.aborted || disposed) return;
-        setErrorCode(error instanceof ViewerValidationError ? error.code : "viewer_load_failed");
+        const code = error instanceof ViewerValidationError ? error.code : "viewer_load_failed";
+        console.error("[viewer] 3D model load failed", {
+          code,
+          glbArtifact: projectionInput.glb_artifact?.id ?? null,
+          name: error instanceof Error ? error.name : typeof error,
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+          cause: error instanceof Error ? error.cause : undefined,
+        }, error);
+        setErrorCode(code);
         setState("error");
       }
     };
