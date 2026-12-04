@@ -94,6 +94,8 @@ export interface PublishAnalysisInput {
   /** Exact active geometry projection observed by the caller, or null when none exists. */
   readonly expectedGeometryRecordId: string | null;
   readonly publishedAt: string;
+  /** When true the version is published under the entry but the active pointer is left on the stronger version. */
+  readonly keepActivePointer?: boolean;
 }
 
 const GEOMETRY_STATUSES = new Set<GeometryPersistenceStatus>([
@@ -750,7 +752,12 @@ export class CatalogRepository {
       if (analysis.catalogEntryId !== null && analysis.catalogEntryId !== input.catalogEntryId) {
         throw new CatalogRepositoryError("invalid_predecessor", "Analysis belongs to a different catalog entry");
       }
-      if (analysis.predecessorId !== input.expectedActiveAnalysisVersionId) {
+      if (analysis.predecessorId === null && input.expectedActiveAnalysisVersionId !== null) {
+        // Same board analysed again: the draft joins the entry as a successor of the active version.
+        executor.prepare(
+          "UPDATE analysis_versions SET predecessor_id = ? WHERE id = ? AND predecessor_id IS NULL AND status <> 'published'",
+        ).run([input.expectedActiveAnalysisVersionId, input.analysisVersionId]);
+      } else if (analysis.predecessorId !== input.expectedActiveAnalysisVersionId) {
         throw new CatalogRepositoryError(
           "invalid_predecessor",
           "Analysis predecessor must equal the expected active catalog version",
@@ -783,6 +790,9 @@ export class CatalogRepository {
       executor.prepare(
         "UPDATE analysis_versions SET status = 'published', published_at = ? WHERE id = ?",
       ).run([input.publishedAt, input.analysisVersionId]);
+      if (input.keepActivePointer === true && input.expectedActiveAnalysisVersionId !== null) {
+        return parseAnalysisRow(readAnalysisRow(executor, input.analysisVersionId));
+      }
       const pointerUpdate = executor.prepare(
         `UPDATE catalog_entries
             SET active_analysis_version_id = ?

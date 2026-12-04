@@ -21,7 +21,7 @@ import {
   type ViewerRenderer,
 } from "../src/catalog/ThreeJSViewer";
 
-function validGlbBytes(): Uint8Array {
+function validGlbBytes(): Uint8Array<ArrayBuffer> {
   const json = new TextEncoder().encode(JSON.stringify({
     asset: { version: "2.0" },
     scene: 0,
@@ -127,6 +127,7 @@ function fakeRuntime(root: Object3D) {
   const canvas = document.createElement("canvas");
   const renderer: ViewerRenderer = {
     domElement: canvas,
+    info: { render: { calls: 1, triangles: 2 } },
     setPixelRatio: vi.fn(),
     setSize: vi.fn(),
     render: vi.fn(),
@@ -135,6 +136,8 @@ function fakeRuntime(root: Object3D) {
   const controls: ViewerControls = {
     target: { copy: vi.fn() },
     enableDamping: false,
+    minDistance: 0,
+    maxDistance: Infinity,
     update: vi.fn(),
     dispose: vi.fn(),
   };
@@ -177,6 +180,11 @@ describe("ThreeJSViewer", () => {
     }
     duplicateRoot.add(duplicateFace);
     expect(() => resolveProjectionNodes(duplicateRoot, validProjection)).toThrow("resolved to 2 nodes");
+
+    const sceneRoot = modelWithDisposableResources().root;
+    const sceneProjection = { ...validProjection, face_roots: { front: "__btc_gltf_scene_root__" } };
+    const resolvedScene = resolveProjectionNodes(sceneRoot, sceneProjection);
+    expect(resolvedScene.faceRoots.front).toBe(sceneRoot);
   });
 
   it("verifies local GLB bytes before parsing and disposes the complete viewer lifecycle", async () => {
@@ -210,7 +218,7 @@ describe("ThreeJSViewer", () => {
       mode: "same-origin",
       redirect: "error",
     }));
-    expect(runtime.parseGlb).toHaveBeenCalledWith(bytes);
+    expect(runtime.parseGlb).toHaveBeenCalledWith(bytes.buffer);
 
     view.unmount();
     expect(runtime.cancelFrame).toHaveBeenCalledWith(7);
@@ -219,6 +227,51 @@ describe("ThreeJSViewer", () => {
     expect(geometryDispose).toHaveBeenCalledOnce();
     expect(materialDispose).toHaveBeenCalledOnce();
     expect(textureDispose).toHaveBeenCalledOnce();
+  });
+
+  it("renders on demand and never schedules an idle animation loop", async () => {
+    const bytes = validGlbBytes();
+    const checksum = await sha256Hex(bytes);
+    const resources = modelWithDisposableResources();
+    const { runtime, renderer, controls } = fakeRuntime(resources.root);
+    let scheduled: FrameRequestCallback | null = null;
+    const requestFrame = vi.fn((callback: FrameRequestCallback) => {
+      scheduled = callback;
+      return 11;
+    });
+    runtime.requestFrame = requestFrame;
+    let controlsChange = null as (() => void) | null;
+    controls.addEventListener = vi.fn((_type, listener) => { controlsChange = listener; });
+    controls.removeEventListener = vi.fn();
+
+    render(
+      <ThreeJSViewer
+        projection={projection(checksum)}
+        face="front"
+        selectedComponentId={null}
+        fetcher={vi.fn(async () => new Response(bytes, {
+          status: 200,
+          headers: { "content-type": "model/gltf-binary" },
+        })) as typeof fetch}
+        runtime={runtime}
+      />,
+    );
+
+    expect(await screen.findByText("Geometría 3D lista.")).toBeInTheDocument();
+    expect(requestFrame).toHaveBeenCalledOnce();
+    expect(controls.enableDamping).toBe(false);
+    expect(scheduled).not.toBeNull();
+    scheduled!(0);
+    expect(renderer.render).toHaveBeenCalledOnce();
+    expect(requestFrame).toHaveBeenCalledOnce();
+    expect(await screen.findByLabelText("3D load metrics")).toHaveTextContent("drawCalls=1");
+    expect(screen.getByLabelText("3D load metrics")).toHaveTextContent("rendererTriangles=2");
+
+    controlsChange?.();
+    expect(requestFrame).toHaveBeenCalledTimes(2);
+    scheduled!(16);
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+    expect(requestFrame).toHaveBeenCalledTimes(2);
   });
 
   it("ignores pointer hits from an unmapped mesh", async () => {

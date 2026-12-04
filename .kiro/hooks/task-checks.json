@@ -21,7 +21,7 @@
         "command": "cmd.exe /d /c .kiro\\hooks\\post-task.cmd"
       },
       "timeout": 600,
-      "enabled": true
+      "enabled": false
     },
     {
       "name": "Estado breve al iniciar la sesion",

@@ -291,6 +291,19 @@ export const IdentificationResultSchema = z.strictObject({
 });
 export type IdentificationResult = z.infer<typeof IdentificationResultSchema>;
 
+/**
+ * Un candidato razonable para continuar al catálogo: consistente, o provisional con fabricante y modelo
+ * propuestos, sin posible cambio de placa ni contradicciones de identidad pendientes.
+ */
+export function identificacionApta(r: IdentificationResult): boolean {
+  const id = r.identidad;
+  if (id === null || !id.modelo_comercial) return false;
+  if (r.estado === "candidata_consistente") return true;
+  if (r.estado !== "provisional" || !id.fabricante) return false;
+  if (r.posible_cambio_de_placa) return false;
+  return !r.contradicciones.some((c) => c.estado === "pendiente" && c.nivel === "identidad");
+}
+
 export const ErrorApiSchema = z.strictObject({
   error: z.strictObject({
     codigo: z.string(),

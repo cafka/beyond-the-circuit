@@ -1,0 +1,29 @@
+{
+  "schema_version": "btc-official-publisher-registry/1.0",
+  "publishers": [
+    {
+      "name": "Arduino",
+      "aliases": ["Arduino", "Arduino S.r.l.", "Arduino SA"],
+      "domains": ["arduino.cc"],
+      "entry_urls": ["https://docs.arduino.cc/hardware/{model_short_slug}/", "https://docs.arduino.cc/hardware/", "https://store.arduino.cc/search?q={query}"]
+    },
+    {
+      "name": "Google Coral",
+      "aliases": ["Coral", "Google Coral", "Google"],
+      "domains": ["coral.ai", "developers.google.com"],
+      "entry_urls": ["https://coral.ai/products/", "https://developers.google.com/coral"]
+    },
+    {
+      "name": "Pimoroni Ltd",
+      "aliases": ["Pimoroni", "Pimoroni Ltd"],
+      "domains": ["pimoroni.com"],
+      "entry_urls": ["https://shop.pimoroni.com/search?q={query}"]
+    },
+    {
+      "name": "Raspberry Pi Ltd",
+      "aliases": ["Raspberry Pi", "Raspberry Pi Ltd", "Raspberry Pi Foundation"],
+      "domains": ["raspberrypi.com"],
+      "entry_urls": ["https://www.raspberrypi.com/products/"]
+    }
+  ]
+}

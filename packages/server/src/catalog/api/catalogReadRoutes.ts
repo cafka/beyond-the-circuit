@@ -36,7 +36,7 @@ const IMMUTABLE_STATUSES = new Set(["published", "superseded"]);
 const OPAQUE_ID = /^[A-Za-z0-9._~-]+$/;
 const LOCAL_PATH = /(?:[A-Za-z]:\\|\\\\|file:\/\/|\/(?:Users|home|var|tmp|private)\/)/i;
 const RAW_AUTHORIZATION = /(?:\bauthorization\s*[:=]|\bproxy-authorization\s*[:=]|\bbearer\s+[A-Za-z0-9._~+\/-]+=*)/i;
-const SECRET_ASSIGNMENT = /(?:api[-_]?key|access[-_]?token|client[-_]?secret|password|signature)\s*[:=]\s*[^\s&,]+/i;
+const SECRET_ASSIGNMENT = /(?:api[-_]?key|access[-_]?token|refresh[-_]?token|\btoken|client[-_]?secret|\bsecret|password|signature|\bsig)\s*[:=]\s*[^\s&,]+/i;
 const SENSITIVE_QUERY_NAME = /^(?:api[-_]?key|key|token|access[-_]?token|auth|authorization|signature|sig|secret|password)$/i;
 
 export interface ViewerProjectionInputRequest {

@@ -13,6 +13,8 @@ import {
   type PersistedAnalysisVersion,
 } from "../infrastructure/sqlite";
 import type { SqliteConnectionPort, SqliteExecutorPort } from "../ports";
+import { compareStrength, persistedStrength, strengthOfVersion } from "../infrastructure/sqlite/versionStrength";
+import { findEntryForIdentity } from "./catalogEntryResolver";
 import type { ArtifactLifecycleCoordinator } from "./artifactLifecycleCoordinator";
 import {
   ViewerProjectionService,
@@ -98,7 +100,8 @@ export class CatalogPublisher {
     this.viewer = options.viewerProjectionService ?? new ViewerProjectionService(options.connection);
   }
 
-  async publish(request: PublishCatalogRequest): Promise<PublishedCatalogVersion> {
+  async publish(requested: PublishCatalogRequest): Promise<PublishedCatalogVersion> {
+    const request = this.attachToExistingEntry(requested);
     const linkedArtifacts = this.artifacts.listByAnalysis(request.analysisVersionId);
     const verifiedArtifacts: VerifiedArtifactSnapshot[] = [];
     for (const aggregate of linkedArtifacts) {
@@ -112,6 +115,22 @@ export class CatalogPublisher {
 
     return this.options.connection.transaction("immediate", (transaction) =>
       this.publishInTransaction(request, verifiedArtifacts, transaction));
+  }
+
+  /**
+   * A new analysis of a board that already has an entry (same normalized identity) is published as a new
+   * version of that entry instead of creating a second one.
+   */
+  private attachToExistingEntry(request: PublishCatalogRequest): PublishCatalogRequest {
+    const entry = this.catalogs.getEntry(request.catalogEntryId);
+    if (entry === null || entry.active_analysis_version_id !== null) return request;
+    const existing = findEntryForIdentity(this.options.connection, entry.applicability);
+    if (existing === null || existing.entryId === request.catalogEntryId || existing.activeVersionId === null) return request;
+    return {
+      ...request,
+      catalogEntryId: existing.entryId,
+      expectedActiveAnalysisVersionId: existing.activeVersionId,
+    };
   }
 
   private publishInTransaction(
@@ -149,12 +168,23 @@ export class CatalogPublisher {
       request.geometryRecord.id,
       transaction,
     );
+    let keepActivePointer = false;
+    const activeId = request.expectedActiveAnalysisVersionId;
+    if (activeId !== null) {
+      // The new version never displaces a stronger one: geometry, then components/cards, then newest.
+      const active = this.catalogs.getVersion(activeId, transaction);
+      const incoming = persistedStrength(transaction, request.analysisVersionId, request.publishedAt);
+      if (active?.publishedAt != null) {
+        keepActivePointer = compareStrength(incoming, strengthOfVersion(transaction, request.catalogEntryId, activeId, active.publishedAt)) < 0;
+      }
+    }
     const version = this.catalogs.publish({
       analysisVersionId: request.analysisVersionId,
       catalogEntryId: request.catalogEntryId,
       expectedActiveAnalysisVersionId: request.expectedActiveAnalysisVersionId,
       expectedGeometryRecordId: activeGeometry.id,
       publishedAt: request.publishedAt,
+      keepActivePointer,
     }, transaction);
 
     // Build after the provisional publication so initial analyses acquire their catalog

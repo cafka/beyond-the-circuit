@@ -623,36 +623,23 @@ Representative errors include `unsupported_identification_version` (422), `inval
 
 The viewer never infers geometry or evidence from mesh appearance.
 
-## 14. Budget Authorization, Security, and Observability
+## 14. Public Operations, Global AI Budget, Security, and Observability
 
-### Authorization and ledger
+> **Precedence note — owner decision of 2 December 2026:** architecture section 7.3 and the replacement note in requirements.md supersede every earlier design rule that required per-operation manifests, reviews, approvals, `BudgetAuthorization`, or `AttemptReservation` for public HTTPS retrieval or free local conversion. The superseded sequence below is removed from runtime admission.
 
-`BudgetAuthorization` names exact operation kinds and resources, source adapter identifiers/versions, converter identifier/version and formats when applicable, maximum amounts or credits, attempt limit, and validity interval. The guard applies before **every** real network operation, including discovery, inspection, DNS-dependent access, free queries, and zero-cost downloads, and before every paid or credit-consuming external operation. A zero monetary or credit estimate is stored as zero; it never bypasses authorization or attempt accounting.
+### Public retrieval and local conversion
 
-Immediately before an adapter, retriever, provider, or external converter can create a connection or begin external processing, `BudgetRepository.reserve` starts `BEGIN IMMEDIATE` and atomically:
+Public HTTPS documentation and CAD retrieval run automatically under configured publisher allow-lists and bounded DNS/IP, redirect, time, byte, decompression, and concurrency controls. Free local STEP-to-GLB conversion runs under configured process, workspace, CPU, time, and output limits. Neither path requires a manifest, owner review, per-operation approval, monetary reservation, or attempt reservation.
 
-1. verifies authorization state and validity;
-2. matches operation kind, exact resource/locator, adapter or converter identity/version, format, and applicable manifest scope;
-3. verifies the conservative amount or credits, including zero, and remaining attempt allowance;
-4. appends one `AttemptReservation` and its reservation `CreditRecord`;
-5. decrements the remaining amount/credits and attempt count.
+Each operation still records its exact source, adapter or converter version, timing, outcome, checksums, provenance, and bounded failure details. Historical failures remain immutable evidence but do not permanently block a later valid retry. Idempotency reuses checksum-verified successful artifacts and prevents duplicate publication.
 
-A failed reservation records `authorization_rejected` and invokes no external adapter. Retries require a new reservation, including retries of zero-cost downloads. Concurrent writers cannot commit reservations above the authorization.
+### Global Gemini budget and ledger
 
-On completion, settlement appends charge/release values and provider usage. Missing usage remains `null`; the configured conservative rule retains the reservation. Cost derives from versioned provider rates and usage, never duration. The existing visual-identification ledger remains unchanged. C–G use the SQLite ledger. A real C–G acceptance run consumes a stored compatible versioned `IdentificationResult` associated with the exact named real photographs; it does not silently invoke the visual models again.
+Gemini and other paid AI operations use one server-side configurable global consumption limit and cost ledger. The guard checks remaining global allowance before a paid call and records provider usage and cost when available. Public retrieval and free local conversion do not consume this ledger. Cost derives from versioned rates and usage, never duration.
 
-### Offline preflight, review, and authorization sequence
+### Incremental functional verification and definitive acceptance
 
-The Raspberry Pi 5 real E2E follows this strict order:
-
-1. **Offline manifest generation:** from local configuration and stored checksummed artifacts, produce an immutable versioned `PreflightManifest`. It names the exact photographs and compatible `IdentificationResult`; every exact source resource and locator; each source locator/adapter identifier and version; the converter identifier/version and allowed input/output formats; workspace, process, network-egress, and credential isolation; network/converter concurrency, redirect, byte, decompression, duration, CPU, and output limits; every planned operation with conservative monetary or credit cost, including explicit zero; required attempts and totals; validity interval; and blocking conditions. This step performs no external access or conversion.
-2. **Offline completeness validation:** reject an omitted, wildcarded, internally inconsistent, already expired, or unbounded field. A blocker includes a missing or incompatible identification result, absent artifact/checksum, unresolved exact resource, unavailable configured adapter/converter version, unsupported format, failed deterministic prerequisite, missing isolation/limit, stale rate basis, insufficient attempt/cost bound, or unresolved required acceptance evidence plan.
-3. **Recorded owner review:** persist `PreflightReview` against the manifest ID, version, and checksum. Rejection, modification after review, or checksum mismatch returns the process to step 1. Review is not authorization and performs no external operation.
-4. **Subsequent separate authorization:** only after an approved review may the owner issue a `BudgetAuthorization` referencing the exact manifest checksum. The authorization must match or narrow its resources, operations, resource locators, source adapter identifiers/versions, converter/version/formats, attempts, conservative costs or credits, isolation/limits, and validity; it cannot broaden them.
-5. **Run admission and per-attempt reservation:** immediately before the run, revalidate compatibility, review, authorization, validity, and blockers. Then, before each real operation, create the atomic `AttemptReservation` described above. Any missing, mismatched, expired, or blocked item rejects the run before network connection or external processing.
-
-Only this separately authorized real Raspberry Pi 5 `Real_E2E_Run` is submitted to `First_Acceptance_Gate`. Deterministic fixtures, simulations, Arduino Nano ESP32 runs, skipped steps, and unauthorized or partly real runs are recorded outside the gate and cannot satisfy it.
-
+Conversion, GLB validation, browser visualization, rotation/zoom, component selection, and educational-card display may each be verified independently as incremental functional results. A successful incremental check does not approve `First_Acceptance_Gate`. The definitive gate remains a separate evaluation and passes only when its real evidence, geometry, mapping, card, integrity, and coverage requirements are all satisfied. Optional preflight artifacts may support reproducibility or debugging, but they are never runtime admission gates.
 ### Security controls
 
 - Credentials are read only from server environment/secret configuration and are passed directly to adapters.
@@ -661,7 +648,7 @@ Only this separately authorized real Raspberry Pi 5 `Real_E2E_Run` is submitted 
 - Artifact endpoints use IDs, fixed media allow-lists, `Content-Disposition`, `X-Content-Type-Options: nosniff`, and conservative cache headers.
 - Retrieval and conversion follow least privilege and resource limits described above.
 - Source documents and CAD are untrusted data. Their embedded instructions are never executed.
-- Authorization, reanalysis, contradiction resolution, and publication are audit events.
+- Public-operation retries, global paid-AI budget decisions, reanalysis, contradiction resolution, and publication are audit events.
 
 ### Operational records
 
@@ -692,12 +679,12 @@ Forced validation requires a separate authorization and links the new record to 
 | Conversion fails | `conversion_failed`; fallback evaluation continues | Partial geometry when evidence permits |
 | GLB validation fails | GLB remains inactive; exact validator reason retained | No unsafe model; fallback or partial state |
 | Contradiction remains | Claims retained; active attribute contradicted | Contradiction shown; excluded from verified claims/geometry |
-| Preflight/review/authorization is missing, mismatched, expired, broadened, or blocked | Rejection and exact blocker retained; no reservation is created | Real E2E rejected before external access and kept outside the gate |
-| Authorization/budget fails | `authorization_rejected`; no adapter call | Blocked state with no implied external validation |
+| Optional preflight metadata is absent or stale | Operation proceeds under runtime security limits; the metadata issue is retained separately | Functional stage remains independently verifiable and outside the definitive gate until all gate criteria pass |
+| Global paid-AI limit is exhausted | Paid AI call is not invoked; global ledger records the rejection | Public retrieval and local conversion may continue without implying AI validation |
 | Process crashes | Lease expires; pending artifacts reconciled | Job resumes/retries without duplicate publication |
 | Publication transaction fails | Prior active version remains active | Retryable failure; no half-published catalog |
 
-Retries are configured by failure category, bounded, authorized per attempt, and idempotent by operation fingerprint. Validation/schema/security failures are not retried automatically.
+Retries are configured by failure category, bounded, and idempotent by operation fingerprint; historical failures do not permanently block later valid attempts. Validation/schema/security failures are not retried automatically.
 
 ## Testing Strategy
 
@@ -714,20 +701,18 @@ Routine tests use temporary SQLite databases, temporary local artifact stores, l
 
 The named deterministic scenarios are: official-first planning, failed retrieval without false absence, checksum mismatch, unknown attribute, contradiction, partial geometry, conversion failure, false match rejection, valid reuse, reanalysis versioning, and budget rejection.
 
-### Separately authorized Raspberry Pi 5 real E2E
+### Raspberry Pi 5 real E2E and definitive gate
 
-A future command, excluded from `npm test`, accepts only a reviewed offline `PreflightManifest` plus a separate matching `BudgetAuthorization`. It refuses to start when either record is absent, incomplete, mismatched, expired, broadened, or blocked. The preflight identifies the exact Raspberry Pi 5 photographs and compatible versioned stored `IdentificationResult`; exact real resources and resource locators; source adapter IDs and versions; converter ID/version and allowed formats; isolation controls; operation and resource limits; conservative per-operation and total cost/credits, including explicit zero; required attempts; validity; and blockers. Each admitted real operation still obtains its own atomic attempt reservation before external connection or processing.
+The real command is excluded from `npm test` and runs public retrieval and free local conversion without manifests or per-operation approvals. It records each stage as `real`, `fixture`, `simulated`, `skipped`, or `failed`, preserves sources and checksums, and may publish a functional partial catalog when verified geometry is available.
 
-The run records each step as `real`, `fixture`, `simulated`, `skipped`, or `unauthorized`. The `First_Acceptance_Gate` is invoked exclusively for this authorized real Raspberry Pi 5 run and passes only if:
+Incremental checks may confirm conversion, visualization, selection, or cards independently. They remain outside `First_Acceptance_Gate`. The definitive gate passes only if:
 
 - front and rear faces have applicable evidence-backed geometry;
 - every item in the versioned Raspberry Pi 5 `KeyComponentManifest` has applicable official evidence, one validated selectable mapping, and an educational card;
 - all active artifacts pass integrity and GLB validation;
-- every real-required step actually ran under the reviewed manifest, matching authorization, and per-attempt reservation.
+- every real-required step actually ran and its provenance is retained.
 
-Any missing source, attribute, mapping, card, face, real step, review, authorization, or reservation fails with an itemized report. A deterministic, fixture, simulated, skipped, unauthorized, or partly real result stays outside `First_Acceptance_Gate` and remains unvalidated for that gate.
-
-Arduino Nano ESP32 fixtures then run through the same schemas, ports, repositories, rules, and gate evaluator. Its completion does not affect the Raspberry Pi 5 gate. Board names and component lists live only in fixture/manifests.
+Any missing source, attribute, mapping, card, face, or real step fails the gate with an itemized result, without invalidating already verified incremental functionality. Arduino Nano ESP32 later uses the same schemas, ports, repositories, rules, and gate evaluator. Board names and component lists remain data, not production branches.
 
 ## Correctness Properties
 

@@ -8,11 +8,9 @@ export interface CatalogProgressProps {
 export function CatalogProgress({ loading, completed, total, label }: CatalogProgressProps) {
   if (!loading) return null;
   return (
-    <div role="status" aria-live="polite">
+    <div role="status" aria-live="polite" className="bc-progress" data-completed={completed} data-total={total}>
+      <span className="bc-spinner" aria-hidden="true" />
       <p>{label}</p>
-      <progress value={completed} max={total} aria-label={label}>
-        {completed}/{total}
-      </progress>
     </div>
   );
 }

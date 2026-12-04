@@ -34,6 +34,30 @@ export function terminos(valor: string): string[] {
   return n === "" ? [] : n.split(" ");
 }
 
+/**
+ * Términos del modelo sin el nombre del fabricante (o un alias conocido) como prefijo.
+ * Solo se quita un prefijo completo y nunca si no quedaría nada; sufijos, revisiones y variantes se conservan.
+ */
+export function terminosSinFabricante(modelo: string, fabricantes: readonly string[]): string[] {
+  const t = terminos(modelo);
+  let mejor = 0;
+  for (const f of fabricantes) {
+    const tf = terminos(f);
+    if (tf.length > mejor && tf.length < t.length && tf.every((x, i) => t[i] === x)) mejor = tf.length;
+  }
+  return t.slice(mejor);
+}
+
+/** Clave comparable de un modelo comercial independiente del prefijo de fabricante. */
+export function compactarModelo(modelo: string, fabricantes: readonly string[]): string {
+  return terminosSinFabricante(modelo, fabricantes).join("");
+}
+
+/** Entre dos grafías equivalentes, la que conserva más términos (la calificada por fabricante). */
+export function grafiaMasCompleta(a: string, b: string): string {
+  return terminos(b).length > terminos(a).length ? b : a;
+}
+
 export function compararValores(a: string, b: string): ResultadoComparacionValor {
   if (compactar(a) === compactar(b)) return "igual";
   const ta = terminos(a);

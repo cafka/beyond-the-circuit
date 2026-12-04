@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { imageSize } from "image-size";
-import { IDIOMAS, validarImagenBasica, type ConfigPublica, type ErrorApi, type Idioma } from "@btc/shared";
+import { IDIOMAS, identificacionApta, validarImagenBasica, type ConfigPublica, type ErrorApi, type IdentificationResult, type Idioma } from "@btc/shared";
 import type { Config } from "./config";
 import { Orquestador } from "./orquestador";
 import { crearSesion, type ImagenSesion, type Sesion } from "./sesion";
@@ -50,6 +50,7 @@ export async function crearApp(d: DependenciasApp): Promise<FastifyInstance> {
   const ahora = d.ahora ?? Date.now;
   const store = new SessionStore(cfg.sesiones, ahora);
   const idempotencia = new Map<string, { respuesta: Promise<RespuestaGuardada>; expira: number }>();
+  const catalogoIniciado = new Map<string, { analysisId: string; jobId: string }>();
 
   const registro = d.orquestador.registro;
 
@@ -250,6 +251,76 @@ export async function crearApp(d: DependenciasApp): Promise<FastifyInstance> {
     if (!sesion || !sesion.resultado) return reply.code(404).send(error("sesion_inexistente"));
     return sesion.resultado;
   });
+
+  // Foto → identificación → pipeline de catálogo: una sola llamada de orquestación; el progreso se consulta en GET /api/catalog/analyses/:id.
+  app.post("/api/catalog/photo-analyses", async (req, reply) =>
+    conIdempotencia(req, reply, "foto-catalogo", async () => {
+      const id = randomUUID();
+      return cerrar(id, async () => {
+        registro.info("solicitud", { ruta: "POST /api/catalog/photo-analyses", modo: d.modo, idioma: idiomaDe(req) }, id);
+        const pipeline = d.catalog?.pipeline ?? null;
+        if (pipeline === null) return { status: 503, body: error("pipeline_catalogo_no_habilitado") };
+        const v = validarCuerpo(req.body, id, req.headers["content-type"]);
+        if (!v.ok) return v.r;
+        if (!store.hayLugar()) return { status: 429, body: error("demasiadas_sesiones") };
+        const sesion = crearSesion({
+          id,
+          idioma: idiomaDe(req),
+          ahora_ms: ahora(),
+          max_usd: cfg.presupuesto_por_identificacion.max_usd,
+          max_inferencias: cfg.presupuesto_por_identificacion.max_inferencias,
+        });
+        const identificacion = await procesar(sesion, v, true);
+        if (identificacion.status !== 201 || sesion.resultado === null) return identificacion;
+        return iniciarCatalogo(sesion.id, sesion.resultado, id);
+      });
+    }),
+  );
+
+  /** Gate + arranque del pipeline de catálogo con un resultado de identificación ya obtenido (sin nuevas consultas). */
+  function iniciarCatalogo(sesionId: string, resultado: IdentificationResult, correlacion: string): { status: number; body: unknown } {
+    const pipeline = d.catalog?.pipeline ?? null;
+    if (pipeline === null) return { status: 503, body: error("pipeline_catalogo_no_habilitado") };
+    if (!identificacionApta(resultado)) {
+      return { status: 422, body: { ...error("identificacion_no_apta_para_catalogo", { id: sesionId }), identification: resultado } };
+    }
+    const cuerpo = (analysisId: string) => ({
+      status: 202,
+      body: {
+        identification_id: sesionId,
+        identification: resultado,
+        analysis_id: analysisId,
+        status_url: `/api/catalog/analyses/${analysisId}`,
+      },
+    });
+    try {
+      // Reintento: una identificación ya ingerida reanuda su trabajo si falló de forma recuperable; nunca se re-ingiere.
+      const previo = catalogoIniciado.get(sesionId);
+      if (previo) {
+        const estado = d.catalog?.repositories.jobs.getById(previo.jobId)?.state;
+        if (estado === "retryable_failure" || estado === "blocked_authorization") void pipeline.runJob(previo.jobId, correlacion);
+        return cuerpo(previo.analysisId);
+      }
+      const started = pipeline.start(resultado, correlacion);
+      catalogoIniciado.set(sesionId, { analysisId: started.analysisId, jobId: started.jobId });
+      return cuerpo(started.analysisId);
+    } catch (e) {
+      registro.error("pipeline_catalogo_rechazado", { mensaje: e instanceof Error ? e.message : String(e) }, correlacion);
+      return { status: 422, body: { ...error("identificacion_no_apta_para_catalogo", { id: sesionId }), identification: resultado } };
+    }
+  }
+
+  // Continuación automática: la web la invoca con la identificación ya mostrada; no repite las consultas a los modelos.
+  app.post<{ Params: { id: string } }>("/api/identifications/:id/catalog", async (req, reply) =>
+    conIdempotencia(req, reply, `catalogo:${req.params.id}`, async () =>
+      cerrar(req.params.id, async () => {
+        const sesion = store.get(req.params.id);
+        if (!sesion || !sesion.resultado) return { status: 404, body: error("sesion_inexistente") };
+        registro.info("solicitud", { ruta: "POST /api/identifications/:id/catalog", modo: d.modo }, req.params.id);
+        return iniciarCatalogo(sesion.id, sesion.resultado, req.params.id);
+      }),
+    ),
+  );
 
   app.decorate("catalog", d.catalog ?? null);
   if (d.catalog) {

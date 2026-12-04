@@ -1,4 +1,9 @@
 import {
+  AnalysisStatusProjectionSchema,
+  CatalogEntryListResponseSchema,
+  type AnalysisStatusProjection,
+  type CatalogEntryListItem,
+  type IdentificationResult,
   CatalogApiErrorResponseSchema,
   CatalogEntryParamsSchema,
   CatalogEntryResponseSchema,
@@ -13,7 +18,13 @@ import {
   type CatalogViewerResponse,
   type EducationalCardLocale,
 } from "@btc/shared";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
+
+const PhotoAnalysisAcceptedSchema = z.object({
+  identification: z.unknown(),
+  analysis_id: z.string().min(1),
+  status_url: z.string().min(1),
+});
 
 const OPAQUE_ARTIFACT_ID = /^[A-Za-z0-9._~-]{1,200}$/;
 
@@ -116,6 +127,102 @@ async function request<T>(
     throw new CatalogClientError("invalid_response", "The catalog service response did not match the shared contract");
   }
   return parsed.data;
+}
+
+/** Strict list of published catalog entries. Throws CatalogClientError on network or contract failures. */
+export async function fetchCatalogEntries(
+  options: CreateCatalogApiClientOptions & CatalogRequestOptions = {},
+): Promise<CatalogEntryListItem[]> {
+  const fetcher = options.fetch ?? globalThis.fetch;
+  const response = await request(
+    fetcher,
+    "/api/catalog/entries",
+    CatalogEntryListResponseSchema,
+    options.signal === undefined ? undefined : { signal: options.signal },
+  );
+  return response.entries;
+}
+
+export type PhotoAnalysisStart =
+  | { readonly ok: true; readonly identification: IdentificationResult; readonly analysisId: string; readonly statusUrl: string }
+  | { readonly ok: false; readonly code: "pipeline_disabled" | "unusable_identity" | "failed" | "network_error"; readonly identification?: IdentificationResult };
+
+/** POSTs the raw image; the server identifies it and starts the catalog pipeline. */
+export async function startPhotoAnalysis(
+  bytes: Uint8Array,
+  mime: string,
+  idioma: string,
+  options: CreateCatalogApiClientOptions = {},
+): Promise<PhotoAnalysisStart> {
+  const fetcher = options.fetch ?? globalThis.fetch;
+  let response: Response;
+  try {
+    response = await fetcher("/api/catalog/photo-analyses", {
+      method: "POST",
+      headers: {
+        "content-type": mime,
+        "idempotency-key": globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+        "x-idioma": idioma,
+      },
+      body: bytes as BodyInit,
+    });
+  } catch {
+    return { ok: false, code: "network_error" };
+  }
+  return readPhotoAnalysisResponse(response);
+}
+
+/** Continues an identification already shown to the user into the catalog pipeline (no new model calls). */
+export async function startCatalogFromIdentification(
+  identificationId: string,
+  options: CreateCatalogApiClientOptions = {},
+): Promise<PhotoAnalysisStart> {
+  const fetcher = options.fetch ?? globalThis.fetch;
+  let response: Response;
+  try {
+    response = await fetcher(`/api/identifications/${encodeURIComponent(identificationId)}/catalog`, {
+      method: "POST",
+      headers: { "idempotency-key": globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}` },
+    });
+  } catch {
+    return { ok: false, code: "network_error" };
+  }
+  return readPhotoAnalysisResponse(response);
+}
+
+async function readPhotoAnalysisResponse(response: Response): Promise<PhotoAnalysisStart> {
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (response.status === 503) return { ok: false, code: "pipeline_disabled" };
+  const parsed = PhotoAnalysisAcceptedSchema.safeParse(body);
+  if (response.status === 202 && parsed.success) {
+    const statusUrl = /^\/api\/catalog\/analyses\/[^/?#]+$/.test(parsed.data.status_url)
+      ? parsed.data.status_url
+      : `/api/catalog/analyses/${encodeURIComponent(parsed.data.analysis_id)}`;
+    return { ok: true, identification: parsed.data.identification as IdentificationResult, analysisId: parsed.data.analysis_id, statusUrl };
+  }
+  if (response.status === 422) return { ok: false, code: "unusable_identity" };
+  return { ok: false, code: "failed" };
+}
+
+/** Progress of a catalog analysis, validated against the shared contract. */
+export function fetchAnalysisStatus(
+  statusUrl: string,
+  options: CreateCatalogApiClientOptions & CatalogRequestOptions = {},
+): Promise<AnalysisStatusProjection> {
+  if (!/^\/api\/catalog\/analyses\/[^/?#]+$/.test(statusUrl)) {
+    throw new CatalogClientError("invalid_contract", "Status URL is not allowed");
+  }
+  return request(
+    options.fetch ?? globalThis.fetch,
+    statusUrl,
+    AnalysisStatusProjectionSchema,
+    options.signal === undefined ? undefined : { signal: options.signal },
+  );
 }
 
 /** Same-origin client. Every path is constructed from a fixed route and validated identifiers. */

@@ -2,9 +2,11 @@
 
 ## Overview
 
-This plan implements the approved single vertical Modules C–G Spec in TypeScript through the existing `shared`, `server`, and `web` workspaces. The execution precondition records that the current request supersedes the earlier Modules A–B priority and verifies that a compatible versioned Raspberry Pi 5 `IdentificationResult` exists before any documentation work. It reaches one separately authorized, real Raspberry Pi 5 cycle before any board expansion. Production orchestration remains board-neutral; board names, source locators, and component manifests live in versioned data or fixtures. By the user's delivery-priority change, unfinished exhaustive property-only tasks are optional and deferred so they do not block the first functional Raspberry Pi 5 cycle; they remain required after that cycle.
+This plan implements the approved single vertical Modules C–G Spec in TypeScript through the existing `shared`, `server`, and `web` workspaces. The execution precondition records that the current request supersedes the earlier Modules A–B priority and verifies that a compatible versioned Raspberry Pi 5 `IdentificationResult` exists before any documentation work. It reaches one real Raspberry Pi 5 cycle before any board expansion. Production orchestration remains board-neutral; board names, source locators, and component manifests live in versioned data or fixtures. By the user's delivery-priority change, unfinished exhaustive property-only tasks are optional and deferred so they do not block the first functional Raspberry Pi 5 cycle; they remain required after that cycle.
 
-Unstarred tasks are required for the Raspberry Pi 5 `First_Acceptance_Gate`. Tasks marked with `*` are optional and begin only after that real gate. Routine implementation and validation use local deterministic fixtures, fake adapters, temporary SQLite databases, and a deny-all network guard. Every real network operation, including free or zero-cost access, requires an applicable `Budget_Authorization` and an atomic `Attempt_Reservation` before any connection. Updating this plan neither authorizes nor invokes a service.
+> **Precedence note — owner decision of 2 December 2026:** architecture section 7.3 and the replacement note in requirements.md supersede all earlier task instructions that require manifests, reviews, `Budget_Authorization`, `Attempt_Reservation`, or individual approval for public HTTPS retrieval or free local conversion. Optional preflight records are non-blocking reproducibility aids.
+
+Unstarred tasks are required for the Raspberry Pi 5 `First_Acceptance_Gate`. Tasks marked with `*` are optional and begin only after that real gate. Routine implementation and validation use local deterministic fixtures, fake adapters, temporary SQLite databases, and a deny-all network guard. Public HTTPS retrieval and free local conversion require no per-operation authorization or reservation; paid AI uses the configurable global consumption limit and cost ledger. Updating this plan neither authorizes nor invokes a service.
 
 Existing validation entry points and hooks must be reused: `scripts/punto-control.ps1`, `scripts/validar.ps1`, `scripts/verificar-specs.ps1`, and `.kiro/hooks/task-checks.json`. The implementation must not add a second hook that repeats the same typecheck, test, E2E, or Spec checks.
 
@@ -346,11 +348,13 @@ Existing validation entry points and hooks must be reused: `scripts/punto-contro
     - Produce a reviewable, immutable, checksummed manifest naming the exact photographs and compatible versioned `IdentificationResult`; exact sources, resources, and resource locators; source adapters and versions; converter identifier/version and allowed input/output formats; workspace, process, network-egress, and credential isolation; operation/resource limits; conservative per-operation and total costs or credits including explicit zero; required attempts; validity period; and blocking conditions.
     - Validate completeness offline with zero network/service/converter invocation, record the owner review against the exact manifest checksum, and stop without requesting or accepting `Budget_Authorization` if the review is absent/rejected, the manifest changes, expires, or has a blocker.
     - _Requirements: 10.4, 10.5, 10.7_
-  - [-] 19.6 Execute the automated real Raspberry Pi 5 E2E only after manifest review and a new separate authorization
-    - After task 19.5 records approval of the exact manifest, stop and obtain a separate `Budget_Authorization` that references its checksum and matches or narrows resources, operations, resource locators/source adapters, converter/version/formats, isolation, limits, conservative costs or credits, attempts, and validity.
-    - For every real operation, including free or zero-cost access, atomically reserve the exact authorized attempt and conservative amount before DNS, connection, or external processing; use only the named photographs, stored identification result, resources, and converter.
-    - Submit only this authorized real run to `First_Acceptance_Gate`; fail unless both evidence-backed faces and every manifest component have official evidence, one validated selectable mapping, and one educational card, and classify every skipped/simulated real-required step as unvalidated.
-    - Persist the reviewed manifest, review, authorization, reservations/settlements, source attempts, checksums, provenance, operational records, immutable analysis version, and itemized gate report.
+  - [-] 19.6 Execute the automated real Raspberry Pi 5 E2E and verify functional stages
+    - Run public documentation/CAD retrieval and free local STEP-to-GLB conversion automatically under HTTPS, SSRF, integrity, provenance, process, and resource limits, without manifests, per-operation approvals, `Budget_Authorization`, or `Attempt_Reservation`.
+    - Reuse checksum-valid sources and artifacts, preserve failures, and permit bounded valid retries; historical failures do not permanently block the cycle.
+    - Verify conversion, GLB validation, browser visualization, rotation/zoom, component selection, educational cards, and catalog retrieval incrementally. Each stage may pass independently and remains explicitly separate from `First_Acceptance_Gate`.
+    - Publish a real partial catalog when verified geometry is usable, listing missing evidence, mappings, or cards without inventing data.
+    - Submit a result to `First_Acceptance_Gate` only after every definitive real evidence, face, mapping, card, integrity, provenance, and coverage criterion is satisfied; incremental success never implies gate approval.
+    - Persist source attempts, checksums, provenance, operational records, immutable analysis versions, and the definitive gate result when one is actually evaluated.
     - _Requirements: 8.1-8.7, 9.1-9.8, 10.4-10.10, 11.1_
 
 - [ ] 20. First acceptance checkpoint - Preserve the real Raspberry Pi 5 `First_Acceptance_Gate` result
@@ -373,12 +377,14 @@ Existing validation entry points and hooks must be reused: `scripts/punto-contro
 
 ## Notes
 
+- Incremental functional checks for conversion, visualization, selection, and cards are recorded independently and do not approve `First_Acceptance_Gate`.
+
 - Immediate reprioritization status: task 6.3 remains pending validation, and task 9 retains its failed/pending checkpoint status; both are optional/deferred and do not gate task 10.1 or the functional CAD/GLB/viewer critical path.
 - Unstarred tasks are required. Tasks marked with `*` are optional and start only after task 20 records a passing real Raspberry Pi 5 `First_Acceptance_Gate`.
 - Property tests use `fast-check`, at least 100 iterations, and the design tag `Feature: board-documentation-3d-catalog, Property N: ...`.
 - Deterministic tests use local fixtures/fakes, temporary SQLite databases/artifact roots, fake time/IDs, and a deny-all network guard; they report readiness or simulated pre-gate status and never claim gate acceptance.
-- The real E2E command is excluded from routine tests and hooks. Task 19.5 must produce and record review of the complete offline manifest before authorization is requested; task 19.6 remains blocked until the user separately authorizes that exact reviewed manifest.
-- Every real network operation, including free or zero-cost access and each retry, and every paid or credit-consuming external operation requires an applicable `Budget_Authorization` and its own atomic `Attempt_Reservation` before external connection or processing.
+- The real E2E command is excluded from routine tests and hooks. Optional preflight records may aid reproducibility, but public retrieval and free local conversion are not blocked by manifests, reviews, or individual approval.
+- Public HTTPS retrieval and free local conversion run under security and resource limits without per-operation authorization or reservation. Paid AI is governed only by the configurable global consumption limit and cost ledger.
 - Source adapter selectors, converter executable, calibrated GLB limits, exact Raspberry Pi 5 manifest, and real rates remain versioned configuration/data decisions. They must not become board-specific orchestration branches.
 - Checkpoints reuse the existing validation scripts and hooks. The validation coordinator prevents a hook and manual checkpoint from repeating identical work.
 

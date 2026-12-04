@@ -1,5 +1,6 @@
 import { ViewerProjectionSchema, type EducationalCardLocale, type ViewerProjection } from "@btc/shared";
 import type { SqliteConnectionPort, SqliteExecutorPort } from "../../ports";
+import { reconcileActiveVersion } from "./versionStrength";
 
 export interface CatalogPublicationSnapshot {
   readonly catalogEntryId: string;
@@ -28,6 +29,8 @@ export class CatalogPublicationSnapshotRepository {
       JSON.stringify(input.gateReport),
       input.createdAt,
     ]);
+    // A weaker new version must not displace a stronger one (geometry, then evidence richness, then newest).
+    reconcileActiveVersion(executor, input.catalogEntryId);
     return { ...input, viewer };
   }
 

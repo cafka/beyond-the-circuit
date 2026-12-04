@@ -5,6 +5,7 @@ import {
   type SourceCandidate,
 } from "@btc/shared";
 import { calculateRequestHeaderProfileChecksum, validatePublicHtmlRequestHeaderProfile } from "../src/catalog/infrastructure/retrieval/requestHeaderProfile";
+import { isSafeCadConversionIdentifier } from "../src/catalog/infrastructure/conversion/cadConverter";
 import {
   GROUPED_RESOURCES,
   parseMatchingRequestProfile,
@@ -16,7 +17,11 @@ import {
   groupedPublicationCoverage,
   mapVerifiableComponents,
   normalizeDocumentedFacts,
+  parseGlbNamedMeshNodes,
+  parseGlbRenderMetrics,
+  parseGlbSceneMetadata,
   planOperationFamily,
+  projectGroupedConversionOutputIds,
   projectGroupedPythonConverter,
   projectGroupedSourceCandidate,
   PYTHON_OCP_PACKAGE_VERSION,
@@ -66,7 +71,91 @@ function storedZip(name: string, payload: Uint8Array): Uint8Array {
   return Uint8Array.from(Buffer.concat([local, central, end]));
 }
 
+function jsonGlb(document: object): Uint8Array {
+  const json = Buffer.from(JSON.stringify(document));
+  const jsonLength = Math.ceil(json.length / 4) * 4;
+  const bytes = Buffer.alloc(20 + jsonLength, 0x20);
+  bytes.writeUInt32LE(0x46546c67, 0);
+  bytes.writeUInt32LE(2, 4);
+  bytes.writeUInt32LE(bytes.length, 8);
+  bytes.writeUInt32LE(jsonLength, 12);
+  bytes.writeUInt32LE(0x4e4f534a, 16);
+  json.copy(bytes, 20);
+  return Uint8Array.from(bytes);
+}
+
+function metricGlb(): Uint8Array {
+  return jsonGlb({
+    asset: { version: "2.0" },
+    nodes: [{ mesh: 0 }, { mesh: 0 }],
+    meshes: [{ primitives: [
+      { attributes: { POSITION: 0 } },
+      { mode: 5, indices: 1, attributes: { POSITION: 0 } },
+    ] }],
+    accessors: [{ count: 9 }, { count: 5 }],
+    materials: [{}, {}], textures: [{}], images: [{}], buffers: [{ byteLength: 0 }], animations: [{}],
+  });
+}
+
 describe("grouped real-cycle support", () => {
+  it("derives exact render-cost metrics from GLB accessors without constructing a scene", () => {
+    const bytes = metricGlb();
+    expect(parseGlbRenderMetrics(bytes)).toEqual({
+      fileBytes: bytes.byteLength,
+      nodes: 2,
+      meshes: 1,
+      primitives: 2,
+      triangles: 6,
+      materials: 2,
+      textures: 1,
+      images: 1,
+      buffers: 1,
+      animations: 1,
+      estimatedDrawCalls: 4,
+    });
+  });
+  it("selects only a unique named common ancestor and otherwise uses the explicit scene sentinel", () => {
+    const named = parseGlbSceneMetadata(jsonGlb({
+      asset: { version: "2.0" }, scene: 1,
+      scenes: [{ nodes: [4] }, { name: "CAD", nodes: [0] }],
+      nodes: [
+        { name: "assembly", children: [1, 2] },
+        { name: "part-a", mesh: 0 },
+        { name: "part-b", mesh: 1 },
+        { name: "unused", mesh: 2 },
+        { name: "other-scene", mesh: 3 },
+      ],
+      meshes: [{ primitives: [] }, { primitives: [] }, { primitives: [] }, { primitives: [] }],
+    }));
+    expect(named).toMatchObject({
+      defaultSceneIndex: 1,
+      defaultSceneName: "CAD",
+      sceneRootNodeIndices: [0],
+      renderableMeshNodeIndices: [1, 2],
+      resolvedRootName: "assembly",
+      usesSceneRootSentinel: false,
+    });
+    expect(named.nodeParents).toEqual([null, 0, 0, null, null]);
+
+    const multipleRoots = parseGlbSceneMetadata(jsonGlb({
+      asset: { version: "2.0" }, scene: 0,
+      scenes: [{ nodes: [0, 1] }],
+      nodes: [{ name: "first", mesh: 0 }, { name: "second", mesh: 1 }],
+      meshes: [{ primitives: [] }, { primitives: [] }],
+    }));
+    expect(multipleRoots.resolvedRootName).toBe("__btc_gltf_scene_root__");
+    expect(multipleRoots.usesSceneRootSentinel).toBe(true);
+    expect(parseGlbNamedMeshNodes(jsonGlb({
+      asset: { version: "2.0" }, scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "Assembly", children: [1, 2] }, { name: " USB C ", mesh: 0 }, { name: "USB C", mesh: 1 }],
+      meshes: [{ primitives: [] }, { primitives: [] }],
+    }))).toEqual([
+      { index: 1, name: " USB C ", normalizedName: "usb c" },
+      { index: 2, name: "USB C", normalizedName: "usb c" },
+    ]);
+  });
+
   it("reuses an identical existing request profile", () => {
     const expected = authorizedProfile();
     expect(parseMatchingRequestProfile(JSON.stringify(expected, null, 2), expected)).toEqual(expected);
@@ -198,9 +287,56 @@ describe("grouped real-cycle support", () => {
       remainingAttempts: 2,
     })).toEqual({
       action: "attempt",
-      operationId: "download-product-page:retry:1",
+      operationId: "download-product-page-retry-1",
       retryNumber: 1,
     });
+  });
+
+  it("continues historical colon retries with safe converter request identifiers", () => {
+    const baseOperationId = "task-19-6-cad-conversion-0123456789abcdef";
+    const plan = planOperationFamily({
+      baseOperationId,
+      attempts: [{ operationId: `${baseOperationId}:retry:1`, result: "failed", reusableArtifact: false }],
+      occupiedOperationIds: [baseOperationId, `${baseOperationId}:retry:1`],
+      remainingAttempts: 1,
+    });
+
+    expect(plan).toEqual({
+      action: "attempt",
+      operationId: `${baseOperationId}-retry-2`,
+      retryNumber: 2,
+    });
+    if (plan.action !== "attempt") throw new Error("Expected a retry attempt");
+
+    const projected = projectGroupedConversionOutputIds({ idSeed: "0123456789abcdef", retryNumber: plan.retryNumber });
+    const checkedByAssertRequest = {
+      analysisVersionId: "task-19-6-analysis-0123456789abcdef-1",
+      operationId: plan.operationId,
+      correlationId: "task-19-6-grouped-cad-cycle",
+      inputArtifactId: "artifact-step-1-fedcba9876543210",
+      outputArtifactId: projected.outputArtifactId,
+      provenanceId: projected.provenanceId,
+      artifactLinkId: projected.artifactLinkId,
+    };
+
+    expect(projected).toEqual({
+      outputArtifactId: "artifact-rpi5-real-glb-0123456789abcdef-retry-2",
+      provenanceId: "provenance-cad-conversion-0123456789abcdef-retry-2",
+      artifactLinkId: "link-cad-conversion-0123456789abcdef-retry-2",
+    });
+    expect(Object.values(checkedByAssertRequest).every(isSafeCadConversionIdentifier)).toBe(true);
+    expect("a".repeat(64)).toMatch(/^[0-9a-f]{64}$/);
+    expect([
+      "source-cad_zip-0123456789abcdef",
+      "attempt-download-cad_zip-0123456789abcdef",
+      "btc-opencascade-step-glb",
+      "1.0.0",
+      "cadquery-ocp",
+      PYTHON_OCP_PACKAGE_VERSION,
+      "1.0",
+      "step",
+      "glb",
+    ].every(isSafeCadConversionIdentifier)).toBe(true);
   });
 
   it("allows partial publication when the product page fails but the STEP path succeeds", () => {

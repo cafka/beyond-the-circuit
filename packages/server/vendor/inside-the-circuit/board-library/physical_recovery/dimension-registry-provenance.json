@@ -1,0 +1,13 @@
+{
+  "sourceArchive": "ITC_algoritmo_generico.zip",
+  "archiveSHA256": "a51d7fc5815b4e1c588336beff0bb4ba2cf09a02c90921aeced7389d07a67897",
+  "sourceCode": "reconstruir.py:candidate,local_silk_bounds",
+  "sourceCodeSHA256": "ff5bb5a48a5377b4374d52a46723ba4c4edffdeda4aa151e6d59b2f89d5ea30d",
+  "registrySHA256": "4accd8a7cbb40bcf18c656f104ceb5b60c118a03cda8eb70f7899737df3f67ca",
+  "scope": "external_documented_package_evidence_not_board_profile",
+  "limits": [
+    "Family envelopes are not exact variant solids.",
+    "Registry URLs and original heightBasis are preserved; no live source revalidation in this intervention.",
+    "No synthetic fixtures or historical object associations are inputs."
+  ]
+}

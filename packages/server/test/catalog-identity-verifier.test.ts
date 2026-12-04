@@ -262,3 +262,47 @@ describe("IdentityVerifier", () => {
     expect(verified.verification).toBe("provisional");
   });
 });
+
+describe("IdentityVerifier manufacturer-aware model comparison", () => {
+  async function verifyWith(modelAsserted: string, officialModel: string) {
+    const base = await fixture();
+    const input: IdentificationResult = {
+      ...base,
+      identidad: {
+        fabricante: "Acme", familia: null, modelo_comercial: modelAsserted,
+        variante_fisica: null, sku: null, revision_hardware: null,
+      },
+      contradicciones: [],
+      posible_cambio_de_placa: false,
+    };
+    return withIngested(input, (ingested) => new IdentityVerifier().verify(ingested, [assertion({
+      id: "official-1",
+      source_id: "source-1",
+      official: true,
+      entity_kind: "board",
+      dimensions: { commercial_model: officialModel },
+    })]));
+  }
+
+  it("treats a model with and without the manufacturer prefix as equivalent and shows the fuller form", async () => {
+    const verified = await verifyWith("Acme Uno R3", "Uno R3");
+    expect(verified.contradictions).toEqual([]);
+    expect(dimension(verified, "commercial_model").value).toBe("Acme Uno R3");
+    expect(dimension(verified, "commercial_model").state).toBe("officially_verified");
+  });
+
+  it("also matches when the unqualified form comes from the model and the qualified from the source", async () => {
+    const verified = await verifyWith("Uno R3", "Acme Uno R3");
+    expect(verified.decisive_contradictions).toEqual([]);
+    expect(dimension(verified, "commercial_model").value).toBe("Acme Uno R3");
+  });
+
+  it("keeps revision and variant tokens as contradictions", async () => {
+    for (const [asserted, official] of [["Acme Uno R3", "Uno R4"], ["Acme Uno R3 SMD", "Uno R3 DIP"]] as const) {
+      const verified = await verifyWith(asserted, official);
+      expect(verified.decisive_contradictions).toEqual([
+        expect.objectContaining({ dimension: "commercial_model", kind: "incompatible_values" }),
+      ]);
+    }
+  });
+});

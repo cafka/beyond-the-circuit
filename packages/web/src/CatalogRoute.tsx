@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { CatalogEntryParamsSchema, CatalogVersionQuerySchema } from "@btc/shared";
 import { App, type AppProps } from "./App";
+import { Icon } from "./components/Icons";
 import { BoardCatalogView, type CatalogApiClient } from "./catalog";
 
 export type ApplicationRoute =
@@ -91,17 +92,32 @@ export function CatalogRoutePage({
   const locale = i18n.language === "en" ? "en" : "es";
   const labels = LABELS[locale];
 
+  if (catalogEntryId !== null && !invalid) {
+    return (
+      <div className="btc-page bc-page">
+        <BoardCatalogView
+          key={`${catalogEntryId}:${versionId ?? "active"}`}
+          catalogEntryId={catalogEntryId}
+          {...(versionId === null ? {} : { initialVersionId: versionId })}
+          initialLocale={locale}
+          {...(api === undefined ? {} : { api })}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="app">
-      <header>
-        <div>
-          <h1>{labels.title}</h1>
-          <p className="ayuda">{labels.help}</p>
-        </div>
-        <a href="/">{labels.back}</a>
+    <div className="btc-page">
+      <header className="app-bar">
+        <h1 className="brand">
+          <span className="brand-mark"><Icon name="chip" /></span>
+          <span>{labels.title}</span>
+        </h1>
+        <a className="tonal" href="/"><Icon name="back" /><span>{labels.back}</span></a>
       </header>
-      <main>
-        <form className="tarjeta catalog-route-form" action="/catalog" method="get">
+      <main className="home-main">
+        <p className="ayuda">{labels.help}</p>
+        <form className="menu-panel catalog-route-form" action="/catalog" method="get">
           <label>
             {labels.entry}
             <input name="entry" required defaultValue={catalogEntryId ?? ""} autoComplete="off" />

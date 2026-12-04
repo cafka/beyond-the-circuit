@@ -3,6 +3,7 @@ import { inflateRawSync } from "node:zlib";
 import {
   SourceCandidateSchema,
   SourceRecordSchema,
+  GLTF_SCENE_ROOT_SENTINEL,
   type SourceCandidate,
   type SourceRecord,
 } from "@btc/shared";
@@ -147,14 +148,264 @@ export function extractStepEntries(
   });
 }
 
-export function glbNodeNames(bytes: Uint8Array): readonly string[] {
-  if (bytes.byteLength < 20) return [];
+interface GlbAccessorJson {
+  readonly count?: unknown;
+}
+
+interface GlbPrimitiveJson {
+  readonly mode?: unknown;
+  readonly indices?: unknown;
+  readonly attributes?: unknown;
+}
+
+interface GlbMeshJson {
+  readonly primitives?: unknown;
+}
+
+interface GlbNodeJson {
+  readonly name?: unknown;
+  readonly mesh?: unknown;
+  readonly children?: unknown;
+}
+
+interface GlbSceneJson {
+  readonly name?: unknown;
+  readonly nodes?: unknown;
+}
+
+interface GlbJson {
+  readonly scene?: unknown;
+  readonly scenes?: unknown;
+  readonly nodes?: unknown;
+  readonly meshes?: unknown;
+  readonly accessors?: unknown;
+  readonly materials?: unknown;
+  readonly textures?: unknown;
+  readonly images?: unknown;
+  readonly buffers?: unknown;
+  readonly animations?: unknown;
+}
+
+export interface GlbRenderMetrics {
+  readonly fileBytes: number;
+  readonly nodes: number;
+  readonly meshes: number;
+  readonly primitives: number;
+  readonly triangles: number;
+  readonly materials: number;
+  readonly textures: number;
+  readonly images: number;
+  readonly buffers: number;
+  readonly animations: number;
+  readonly estimatedDrawCalls: number;
+}
+
+function glbJson(bytes: Uint8Array): GlbJson {
+  if (bytes.byteLength < 20) throw new Error("GLB is too short");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2) return [];
+  if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2) {
+    throw new Error("GLB header is invalid");
+  }
+  if (view.getUint32(8, true) !== bytes.byteLength) throw new Error("GLB declared length differs from stored bytes");
   const jsonLength = view.getUint32(12, true);
-  if (20 + jsonLength > bytes.byteLength || view.getUint32(16, true) !== 0x4e4f534a) return [];
-  const json = JSON.parse(Buffer.from(bytes.subarray(20, 20 + jsonLength)).toString("utf8").replace(/\u0000+$/g, "")) as { nodes?: Array<{ name?: unknown }> };
-  return [...new Set((json.nodes ?? []).flatMap((node) => typeof node.name === "string" && node.name.trim() !== "" ? [node.name] : []))];
+  if (20 + jsonLength > bytes.byteLength || view.getUint32(16, true) !== 0x4e4f534a) {
+    throw new Error("GLB JSON chunk is invalid");
+  }
+  const parsed: unknown = JSON.parse(
+    Buffer.from(bytes.subarray(20, 20 + jsonLength)).toString("utf8").replace(/[\u0000\u0020]+$/u, ""),
+  );
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("GLB JSON root is invalid");
+  return parsed as GlbJson;
+}
+
+function objects(value: unknown): readonly Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object" && !Array.isArray(item))
+    : [];
+}
+
+function accessorElementCount(
+  primitive: GlbPrimitiveJson,
+  accessors: readonly GlbAccessorJson[],
+): number {
+  const index = Number.isSafeInteger(primitive.indices) ? Number(primitive.indices) : (() => {
+    const attributes = primitive.attributes;
+    if (attributes === null || typeof attributes !== "object" || Array.isArray(attributes)) return -1;
+    const position = (attributes as Record<string, unknown>).POSITION;
+    return Number.isSafeInteger(position) ? Number(position) : -1;
+  })();
+  const count = index >= 0 ? accessors[index]?.count : undefined;
+  return Number.isSafeInteger(count) && Number(count) >= 0 ? Number(count) : 0;
+}
+
+/** Reads render-cost metadata directly from the GLB JSON chunk without constructing Three.js objects. */
+export function parseGlbRenderMetrics(bytes: Uint8Array): GlbRenderMetrics {
+  const json = glbJson(bytes);
+  const nodes = objects(json.nodes) as readonly GlbNodeJson[];
+  const meshes = objects(json.meshes) as readonly GlbMeshJson[];
+  const accessors = objects(json.accessors) as readonly GlbAccessorJson[];
+  const primitiveCounts = meshes.map((mesh) => objects(mesh.primitives).length);
+  let primitives = 0;
+  let triangles = 0;
+  for (const mesh of meshes) {
+    for (const primitive of objects(mesh.primitives) as readonly GlbPrimitiveJson[]) {
+      primitives += 1;
+      const elements = accessorElementCount(primitive, accessors);
+      const mode = Number.isSafeInteger(primitive.mode) ? Number(primitive.mode) : 4;
+      if (mode === 4) triangles += Math.floor(elements / 3);
+      else if (mode === 5 || mode === 6) triangles += Math.max(0, elements - 2);
+    }
+  }
+  const estimatedDrawCalls = nodes.reduce((total, node) => {
+    const meshIndex = Number.isSafeInteger(node.mesh) ? Number(node.mesh) : -1;
+    return total + (meshIndex >= 0 ? (primitiveCounts[meshIndex] ?? 0) : 0);
+  }, 0);
+  return {
+    fileBytes: bytes.byteLength,
+    nodes: nodes.length,
+    meshes: meshes.length,
+    primitives,
+    triangles,
+    materials: objects(json.materials).length,
+    textures: objects(json.textures).length,
+    images: objects(json.images).length,
+    buffers: objects(json.buffers).length,
+    animations: objects(json.animations).length,
+    estimatedDrawCalls,
+  };
+}
+
+export interface GlbSceneMetadata {
+  readonly defaultSceneIndex: number;
+  readonly defaultSceneName: string | null;
+  readonly sceneRootNodeIndices: readonly number[];
+  readonly namedSceneRoots: readonly { readonly index: number; readonly name: string }[];
+  readonly nodeParents: readonly (number | null)[];
+  readonly renderableMeshNodeIndices: readonly number[];
+  readonly resolvedRootName: string;
+  readonly usesSceneRootSentinel: boolean;
+}
+
+function glbIndices(value: unknown, limit: number): number[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((candidate) => Number.isSafeInteger(candidate)
+    && Number(candidate) >= 0 && Number(candidate) < limit ? [Number(candidate)] : []);
+}
+
+/** Resolves one full-model root from the default glTF scene, never from array/name order. */
+export function parseGlbSceneMetadata(bytes: Uint8Array): GlbSceneMetadata {
+  const json = glbJson(bytes);
+  const nodes = objects(json.nodes) as readonly GlbNodeJson[];
+  const scenes = objects(json.scenes) as readonly GlbSceneJson[];
+  if (scenes.length === 0) throw new Error("GLB has no scene");
+  const requestedScene = Number.isSafeInteger(json.scene) ? Number(json.scene) : 0;
+  if (requestedScene < 0 || requestedScene >= scenes.length) throw new Error("GLB default scene index is invalid");
+  const scene = scenes[requestedScene]!;
+  const sceneRoots = [...new Set(glbIndices(scene.nodes, nodes.length))];
+  if (sceneRoots.length === 0) throw new Error("GLB default scene has no root nodes");
+
+  const parents = Array<number | null>(nodes.length).fill(null);
+  nodes.forEach((node, parent) => {
+    for (const child of glbIndices(node.children, nodes.length)) {
+      if (parents[child] !== null && parents[child] !== parent) throw new Error("GLB node has multiple parents");
+      parents[child] = parent;
+    }
+  });
+  const reachable = new Set<number>();
+  const pending = [...sceneRoots];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    if (reachable.has(current)) continue;
+    reachable.add(current);
+    pending.push(...glbIndices(nodes[current]?.children, nodes.length));
+  }
+  const renderable = [...reachable].filter((index) => {
+    const mesh = nodes[index]?.mesh;
+    return Number.isSafeInteger(mesh) && Number(mesh) >= 0;
+  }).sort((left, right) => left - right);
+
+  let resolvedRootName: string = GLTF_SCENE_ROOT_SENTINEL;
+  if (sceneRoots.length === 1 && renderable.length > 0) {
+    const ancestors = (index: number): number[] => {
+      const result: number[] = [];
+      const seen = new Set<number>();
+      let current: number | null = index;
+      while (current !== null && !seen.has(current)) {
+        seen.add(current);
+        result.push(current);
+        current = parents[current] ?? null;
+      }
+      return result;
+    };
+    let common = new Set(ancestors(renderable[0]!));
+    for (const index of renderable.slice(1)) {
+      const next = new Set(ancestors(index));
+      common = new Set([...common].filter((candidate) => next.has(candidate)));
+    }
+    const nameCounts = new Map<string, number>();
+    nodes.forEach((node) => {
+      if (typeof node.name === "string" && node.name.trim() !== "") {
+        nameCounts.set(node.name, (nameCounts.get(node.name) ?? 0) + 1);
+      }
+    });
+    const depth = (index: number): number => ancestors(index).length;
+    const namedCommon = [...common]
+      .filter((index) => typeof nodes[index]?.name === "string"
+        && (nodes[index]!.name as string).trim() !== ""
+        && nameCounts.get(nodes[index]!.name as string) === 1)
+      .sort((left, right) => depth(right) - depth(left) || left - right);
+    const selected = namedCommon[0];
+    if (selected !== undefined) resolvedRootName = nodes[selected]!.name as string;
+  }
+
+  return {
+    defaultSceneIndex: requestedScene,
+    defaultSceneName: typeof scene.name === "string" && scene.name.trim() !== "" ? scene.name : null,
+    sceneRootNodeIndices: sceneRoots,
+    namedSceneRoots: sceneRoots.flatMap((index) => {
+      const name = nodes[index]?.name;
+      return typeof name === "string" && name.trim() !== "" ? [{ index, name }] : [];
+    }),
+    nodeParents: parents,
+    renderableMeshNodeIndices: renderable,
+    resolvedRootName,
+    usesSceneRootSentinel: resolvedRootName === GLTF_SCENE_ROOT_SENTINEL,
+  };
+}
+
+export interface GlbNamedMeshNode {
+  readonly index: number;
+  readonly name: string;
+  readonly normalizedName: string;
+}
+
+export function normalizeGlbNodeName(value: string): string {
+  return value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US");
+}
+
+/** Returns only uniquely named renderable nodes from the default scene. */
+export function parseGlbNamedMeshNodes(bytes: Uint8Array): readonly GlbNamedMeshNode[] {
+  const json = glbJson(bytes);
+  const nodes = objects(json.nodes) as readonly GlbNodeJson[];
+  const metadata = parseGlbSceneMetadata(bytes);
+  const rawCounts = new Map<string, number>();
+  for (const index of metadata.renderableMeshNodeIndices) {
+    const name = nodes[index]?.name;
+    if (typeof name === "string" && name.trim() !== "") rawCounts.set(name, (rawCounts.get(name) ?? 0) + 1);
+  }
+  return metadata.renderableMeshNodeIndices.flatMap((index) => {
+    const name = nodes[index]?.name;
+    return typeof name === "string" && name.trim() !== "" && rawCounts.get(name) === 1
+      ? [{ index, name, normalizedName: normalizeGlbNodeName(name) }]
+      : [];
+  });
+}
+
+export function glbNodeNames(bytes: Uint8Array): readonly string[] {
+  const json = glbJson(bytes);
+  return [...new Set((objects(json.nodes) as readonly GlbNodeJson[]).flatMap(
+    (node) => typeof node.name === "string" && node.name.trim() !== "" ? [node.name] : [],
+  ))];
 }
 
 export function normalizeDocumentedFacts(input: {
@@ -275,8 +526,12 @@ export type OperationFamilyPlan =
 
 function operationFamilyRetryNumber(baseOperationId: string, operationId: string): number | null {
   if (operationId === baseOperationId) return 0;
-  const prefix = `${baseOperationId}:retry:`;
-  if (!operationId.startsWith(prefix)) return null;
+  const historicalPrefix = `${baseOperationId}:retry:`;
+  const safePrefix = `${baseOperationId}-retry-`;
+  const prefix = operationId.startsWith(historicalPrefix)
+    ? historicalPrefix
+    : operationId.startsWith(safePrefix) ? safePrefix : null;
+  if (prefix === null) return null;
   const suffix = operationId.slice(prefix.length);
   if (!/^[1-9]\d*$/.test(suffix)) return null;
   const retryNumber = Number(suffix);
@@ -320,8 +575,30 @@ export function planOperationFamily(input: {
   const nextRetry = retryNumbers.length === 0 ? 0 : Math.max(...retryNumbers) + 1;
   return {
     action: "attempt",
-    operationId: nextRetry === 0 ? input.baseOperationId : `${input.baseOperationId}:retry:${nextRetry}`,
+    operationId: nextRetry === 0 ? input.baseOperationId : `${input.baseOperationId}-retry-${nextRetry}`,
     retryNumber: nextRetry,
+  };
+}
+
+export function projectGroupedConversionOutputIds(input: {
+  readonly idSeed: string;
+  readonly retryNumber: number;
+}): {
+  readonly outputArtifactId: string;
+  readonly provenanceId: string;
+  readonly artifactLinkId: string;
+} {
+  if (!/^[0-9a-f]{16}$/.test(input.idSeed)) {
+    throw new Error("Grouped conversion ID seed must be a 16-character lowercase hexadecimal digest prefix");
+  }
+  if (!Number.isSafeInteger(input.retryNumber) || input.retryNumber < 0) {
+    throw new Error("Grouped conversion retry number must be a non-negative safe integer");
+  }
+  const retrySuffix = input.retryNumber === 0 ? "" : `-retry-${input.retryNumber}`;
+  return {
+    outputArtifactId: `artifact-rpi5-real-glb-${input.idSeed}${retrySuffix}`,
+    provenanceId: `provenance-cad-conversion-${input.idSeed}${retrySuffix}`,
+    artifactLinkId: `link-cad-conversion-${input.idSeed}${retrySuffix}`,
   };
 }
 

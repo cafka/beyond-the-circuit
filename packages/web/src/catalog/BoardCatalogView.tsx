@@ -8,6 +8,7 @@ import type {
 } from "@btc/shared";
 import { CatalogClientError, createCatalogApiClient, type CatalogApiClient } from "./api";
 import { CatalogProgress } from "./CatalogProgress";
+import { Icon } from "../components/Icons";
 import { CoverageNotice } from "./CoverageNotice";
 import { EducationalCardView } from "./EducationalCardView";
 import { EvidencePanel } from "./EvidencePanel";
@@ -210,6 +211,46 @@ export function boardCatalogReducer(
   }
 }
 
+/** Raw CAD parts ("official-cad-part-*", "OBJ1001") are geometry, not user-facing components. */
+export function isUserFacingComponent(component: { readonly component_id: string; readonly label: string }): boolean {
+  const label = component.label.trim();
+  return label.length > 0
+    && !/^official[-_]cad[-_]part/i.test(component.component_id)
+    && !/^(?:Parte CAD oficial|Official CAD part)\b/i.test(label)
+    && !/^OBJ\d+/i.test(label)
+    && !/(?:^|:\s*)OBJ\d+\s*$/i.test(label);
+}
+
+/** A card is worth showing only if it carries claims, contradictions or source links. */
+export function educationalCardHasContent(card: CatalogViewerResponse["viewer"]["cards"][number] | null): boolean {
+  if (card === null) return false;
+  const sections = card.sections;
+  return sections.officially_verified.length > 0
+    || sections.nonofficially_supported.length > 0
+    || sections.inferred.length > 0
+    || sections.contradictions.length > 0
+    || card.source_links.length > 0;
+}
+
+/** Board title from published catalog data, without technical suffixes. */
+export function boardTitleFrom(catalog: CatalogEntryResponse | null): string | null {
+  const applicability = catalog?.catalog_entry.applicability;
+  const raw = applicability?.commercial_model ?? applicability?.family ?? null;
+  if (raw === null || raw === undefined) return null;
+  const cleaned = raw
+    .replace(/[\s_-]*(?:real[\s_-]*)?(?:catalog|cat[aá]logo)$/iu, "")
+    .trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function debugEnabled(): boolean {
+  try {
+    return new URLSearchParams(globalThis.location?.search ?? "").has("debug");
+  } catch {
+    return false;
+  }
+}
+
 export interface BoardCatalogViewProps {
   readonly catalogEntryId: string;
   readonly initialVersionId?: string;
@@ -220,6 +261,8 @@ export interface BoardCatalogViewProps {
 const LABELS = {
   es: {
     title: "Catálogo de la placa",
+    explorer: "Explorador 3D",
+    exploreBoard: "Explorá la placa",
     active: "Versión activa",
     version: "Versión",
     face: "Cara",
@@ -236,10 +279,10 @@ const LABELS = {
     geometryAvailableOnFace: "La geometría verificada está disponible en esta cara.",
     geometryUnavailableOnFace: "La geometría no está disponible en esta cara.",
     refresh: "Actualizar",
-    loading: "Cargando catálogo",
+    loading: "Cargando…",
     retry: "Reintentar",
     blocked: "Visualización bloqueada",
-    loadError: "No se pudo cargar el catálogo",
+    loadError: "No se pudo cargar la placa",
     errorCode: "Código",
     warnings: "Avisos",
     partial_face_coverage: "La cara seleccionada tiene cobertura parcial.",
@@ -249,10 +292,15 @@ const LABELS = {
     card: "Ficha",
     evidence: "Evidencia",
     close: "Cerrar panel",
-    noCard: "No hay ficha disponible para este componente.",
+    noCard: "No hay ficha educativa disponible para este componente.",
+    back: "Volver",
+    loadErrorHelp: "Revisá tu conexión e intentá de nuevo.",
+    blockedHelp: "Este catálogo todavía no está disponible para visualizar.",
   },
   en: {
     title: "Board catalog",
+    explorer: "3D explorer",
+    exploreBoard: "Explore the board",
     active: "Active version",
     version: "Version",
     face: "Face",
@@ -269,10 +317,10 @@ const LABELS = {
     geometryAvailableOnFace: "Verified geometry is available on this face.",
     geometryUnavailableOnFace: "Geometry is unavailable on this face.",
     refresh: "Refresh",
-    loading: "Loading catalog",
+    loading: "Loading…",
     retry: "Retry",
     blocked: "Viewing blocked",
-    loadError: "The catalog could not be loaded",
+    loadError: "The board could not be loaded",
     errorCode: "Code",
     warnings: "Warnings",
     partial_face_coverage: "The selected face has partial coverage.",
@@ -282,7 +330,10 @@ const LABELS = {
     card: "Card",
     evidence: "Evidence",
     close: "Close panel",
-    noCard: "No card is available for this component.",
+    noCard: "No educational card is available for this component.",
+    back: "Back",
+    loadErrorHelp: "Check your connection and try again.",
+    blockedHelp: "This catalog is not available to view yet.",
   },
 } as const;
 
@@ -303,6 +354,7 @@ export function BoardCatalogView({
   const evidenceButtonRef = useRef<HTMLButtonElement>(null);
   const [focusedComponentId, setFocusedComponentId] = useState<string | null>(null);
   const labels = LABELS[state.locale];
+  const debug = useMemo(debugEnabled, []);
 
   useEffect(() => {
     const components = state.viewer?.viewer.components ?? [];
@@ -313,7 +365,7 @@ export function BoardCatalogView({
 
   useEffect(() => {
     if (state.panel.kind !== "closed") panelRef.current?.focus();
-  }, [state.panel]);
+  }, [state.panel, state.selectedComponentId]);
 
   useEffect(() => {
     if (state.catalogEntryId !== catalogEntryId) dispatch({ type: "catalogChanged", catalogEntryId });
@@ -355,17 +407,50 @@ export function BoardCatalogView({
     state.refreshSequence,
   ]);
 
-  const components = state.viewer?.viewer.components ?? [];
+  const userComponents = useMemo(
+    () => (state.viewer?.viewer.components ?? []).filter(isUserFacingComponent),
+    [state.viewer],
+  );
+  // Only components with a real educational card are listed.
+  const components = useMemo(
+    () => userComponents.filter((component) => educationalCardHasContent(
+      state.viewer?.viewer.cards.find((card) => card.card.component_id === component.component_id) ?? null,
+    )),
+    [userComponents, state.viewer],
+  );
+  const boardTitle = boardTitleFrom(state.catalog) ?? labels.title;
   const selectedComponent = state.selectedComponentId === null
     ? null
     : components.find((component) => component.component_id === state.selectedComponentId) ?? null;
   const effectiveFocusedComponentId = focusedComponentId !== null
     && components.some((component) => component.component_id === focusedComponentId)
     ? focusedComponentId
-    : state.selectedComponentId ?? components[0]?.component_id ?? null;
-  const selectedCard = state.panel.kind === "card" && state.panel.cardId !== null
-    ? state.viewer?.viewer.cards.find((card) => card.card.id === state.panel.cardId) ?? null
+    : components.find((component) => component.component_id === state.selectedComponentId)?.component_id
+      ?? components[0]?.component_id ?? null;
+  const panelCardId = state.panel.kind === "card" ? state.panel.cardId : null;
+  const selectedCardCandidate = panelCardId !== null
+    ? state.viewer?.viewer.cards.find((card) => card.card.id === panelCardId) ?? null
     : null;
+  const selectedCard = educationalCardHasContent(selectedCardCandidate) ? selectedCardCandidate : null;
+  const showCardPanel = state.panel.kind === "card" && selectedCard !== null;
+  const showEvidencePanel = debug && state.panel.kind === "evidence";
+  const panelOpen = showCardPanel || showEvidencePanel;
+
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dispatch({ type: "closePanel" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [panelOpen]);
+
+  useEffect(() => {
+    document.body.classList.add("bc-catalog-active");
+    return () => document.body.classList.remove("bc-catalog-active");
+  }, []);
+
+  const goBack = () => globalThis.location.assign("/");
   const liveAnnouncement = selectedComponent === null
     ? `${labels.faceSelected}: ${labels[state.face]}. ${labels.selectComponent} ${state.geometryUnavailable ? labels.geometryUnavailableOnFace : labels.geometryAvailableOnFace}`
     : `${labels.componentSelected}: ${selectedComponent.accessible_label}. ${labels.faceSelected}: ${labels[state.face]}. ${state.geometryUnavailable ? labels.geometryUnavailableOnFace : labels.geometryAvailableOnFace}`;
@@ -379,10 +464,19 @@ export function BoardCatalogView({
   };
 
   return (
-    <section aria-labelledby="board-catalog-title">
-      <h2 id="board-catalog-title">{labels.title}</h2>
-
-      <div>
+    <section className="bc-catalog" aria-labelledby="board-catalog-title">
+      <header className="app-bar bc-header">
+        <div className="explorer-brand">
+          <button type="button" className="icon-button" aria-label={labels.back} title={labels.back} onClick={goBack}>
+            <Icon name="back" />
+          </button>
+          <span className="brand">
+            <span className="brand-mark"><Icon name="chip" /></span>
+            <span>Beyond the Circuit</span>
+          </span>
+        </div>
+        <div className="bc-header-controls">
+        {debug && (
         <label>
           {labels.version}
           <select
@@ -398,25 +492,10 @@ export function BoardCatalogView({
             ))}
           </select>
         </label>
+        )}
 
-        <fieldset>
-          <legend>{labels.face}</legend>
-          {(["front", "rear"] as const).map((face) => (
-            <label key={face}>
-              <input
-                type="radio"
-                name="board-face"
-                value={face}
-                checked={state.face === face}
-                onChange={() => dispatch({ type: "selectFace", face })}
-              />
-              {labels[face]}
-            </label>
-          ))}
-        </fieldset>
-
-        <label>
-          {labels.locale}
+        <label className="language-switch">
+          <span className="sr-only">{labels.locale}</span>
           <select
             value={state.locale}
             onChange={(event) => dispatch({
@@ -429,8 +508,9 @@ export function BoardCatalogView({
           </select>
         </label>
 
-        <button type="button" onClick={() => dispatch({ type: "refresh" })}>{labels.refresh}</button>
-      </div>
+        {debug && <button type="button" className="text-button" onClick={() => dispatch({ type: "refresh" })}>{labels.refresh}</button>}
+        </div>
+      </header>
 
       <CatalogProgress
         loading={state.loading}
@@ -443,14 +523,14 @@ export function BoardCatalogView({
         <div role="alert" className={state.error.kind === "blocked" ? "aviso" : "error"}>
           <div>
             <strong>{state.error.kind === "blocked" ? labels.blocked : labels.loadError}</strong>
-            <p>{state.error.message}</p>
-            <p>{labels.errorCode}: <code>{state.error.code}</code></p>
+            <p>{state.error.kind === "blocked" ? labels.blockedHelp : labels.loadErrorHelp}</p>
+            {debug && <p>{state.error.message} · {labels.errorCode}: <code>{state.error.code}</code></p>}
           </div>
           <button type="button" onClick={() => dispatch({ type: "refresh" })}>{labels.retry}</button>
         </div>
       )}
 
-      {state.warnings.length > 0 && (
+      {debug && state.warnings.length > 0 && (
         <aside aria-label={labels.warnings}>
           <ul>
             {state.warnings.map((warning) => (
@@ -460,7 +540,7 @@ export function BoardCatalogView({
         </aside>
       )}
 
-      {state.viewer !== null && (
+      {debug && state.viewer !== null && (
         <CoverageNotice
           coverage={state.viewer.viewer.coverage}
           face={state.face}
@@ -469,13 +549,21 @@ export function BoardCatalogView({
         />
       )}
 
-      <p role="status" aria-live="polite" aria-atomic="true">
+      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {liveAnnouncement}
       </p>
 
-      <section aria-labelledby="catalog-component-list-title">
-        <h3 id="catalog-component-list-title">{labels.components}</h3>
-        {components.length === 0 ? <p>{labels.noComponents}</p> : (
+      <div className="board-heading">
+        <p className="eyebrow">{labels.explorer}</p>
+        <h2 id="board-catalog-title">{boardTitle}</h2>
+      </div>
+
+      <div className="catalog-layout">
+      {components.length > 0 && (
+      <section className="catalog-side" aria-labelledby="catalog-component-list-title">
+        <p className="eyebrow">{labels.exploreBoard}</p>
+        <h3 id="catalog-component-list-title" className="bc-list-title">{labels.components}</h3>
+        {(
           <ul aria-labelledby="catalog-component-list-title">
             {components.map((component, index) => {
               const selected = state.selectedComponentId === component.component_id;
@@ -511,8 +599,11 @@ export function BoardCatalogView({
                       componentButtonsRef.current.get(nextId)?.focus();
                     }}
                   >
-                    {component.label}
-                    {selected ? ` (${labels.currentSelection})` : ""}
+                    <span>
+                      {component.label}
+                      {selected ? ` (${labels.currentSelection})` : ""}
+                    </span>
+                    <Icon name="arrow" small />
                   </button>
                 </li>
               );
@@ -520,41 +611,39 @@ export function BoardCatalogView({
           </ul>
         )}
       </section>
-
-      {state.viewer !== null && (
-        <ThreeJSViewer
-          projection={state.viewer.viewer}
-          face={state.face}
-          selectedComponentId={state.selectedComponentId}
-          onSelectComponent={(componentId) => dispatch({ type: "selectComponent", componentId })}
-          locale={state.locale}
-        />
       )}
 
-      <div>
-        <button
-          type="button"
-          disabled={state.selectedComponentId === null}
-          onClick={() => state.selectedComponentId !== null && dispatch({
-            type: "selectComponent",
-            componentId: state.selectedComponentId,
-          })}
-        >
-          {labels.card}
-        </button>
-        <button
-          ref={evidenceButtonRef}
-          type="button"
-          onClick={() => dispatch({ type: "openEvidence" })}
-        >
-          {labels.evidence}
-        </button>
+      {state.viewer !== null && (
+        <div className="catalog-viewer">
+          <ThreeJSViewer
+            projection={state.viewer.viewer}
+            face={state.face}
+            selectedComponentId={state.selectedComponentId}
+            onSelectComponent={(componentId) => dispatch({ type: "selectComponent", componentId })}
+            locale={state.locale}
+          />
+        </div>
+      )}
       </div>
 
-      {state.panel.kind !== "closed" && (
+      {debug && (
+        <div className="bc-debug-actions">
+          <button
+            ref={evidenceButtonRef}
+            type="button"
+            className="text-button"
+            onClick={() => dispatch({ type: "openEvidence" })}
+          >
+            {labels.evidence}
+          </button>
+        </div>
+      )}
+
+      {panelOpen && (
         <aside
+          className="bc-side-panel"
           ref={panelRef}
-          aria-label={state.panel.kind === "card" ? labels.card : labels.evidence}
+          aria-label={showCardPanel ? labels.card : labels.evidence}
           aria-live="polite"
           tabIndex={-1}
           onKeyDown={(event) => {
@@ -564,17 +653,17 @@ export function BoardCatalogView({
             }
           }}
         >
-          {state.panel.kind === "card" && (
-            selectedCard === null
-              ? <p>{labels.noCard}</p>
-              : <EducationalCardView projection={selectedCard} locale={state.locale} />
+          <button type="button" className="icon-button bc-close" aria-label={labels.close} title={labels.close} onClick={closePanel}>
+            <Icon name="close" />
+          </button>
+          {showCardPanel && selectedCard !== null && (
+            <EducationalCardView projection={selectedCard} locale={state.locale} />
           )}
-          {state.panel.kind === "evidence" && (
+          {showEvidencePanel && (
             state.evidence === null
               ? <p>{labels.loading}</p>
               : <EvidencePanel evidence={state.evidence} locale={state.locale} />
           )}
-          <button type="button" onClick={closePanel}>{labels.close}</button>
         </aside>
       )}
     </section>

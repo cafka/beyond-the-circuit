@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 CONVERTER_ID = "btc-python-ocp-step-glb"
-CONVERTER_VERSION = "1.0.0"
+CONVERTER_VERSION = "1.1.0"
+PARAMETER_VERSION = "2.0"
 
 
 def sha256_file(path: Path) -> str:
@@ -109,6 +110,7 @@ def mesh_and_diagnose(document: Any, linear: float, angular: float) -> dict[str,
     from OCP.TDF import TDF_LabelSequence  # type: ignore[import-not-found]
     from OCP.TopAbs import TopAbs_FACE  # type: ignore[import-not-found]
     from OCP.TopExp import TopExp_Explorer  # type: ignore[import-not-found]
+    from OCP.TopoDS import TopoDS
     from OCP.TopLoc import TopLoc_Location  # type: ignore[import-not-found]
     from OCP.XCAFDoc import XCAFDoc_DocumentTool  # type: ignore[import-not-found]
 
@@ -120,13 +122,14 @@ def mesh_and_diagnose(document: Any, linear: float, angular: float) -> dict[str,
 
     face_count = 0
     missing_face_count = 0
+    native_triangle_count = 0
     names: list[str] = []
     for index in range(1, labels.Length() + 1):
         label = labels.Value(index)
         name = label_name(label)
         if name is not None:
             names.append(name)
-        shape = shape_tool.GetShape(label)
+        shape = shape_tool.GetShape_s(label)
         if shape.IsNull():
             continue
         mesh = BRepMesh_IncrementalMesh(shape, linear, False, angular, True)
@@ -136,9 +139,11 @@ def mesh_and_diagnose(document: Any, linear: float, angular: float) -> dict[str,
         explorer = TopExp_Explorer(shape, TopAbs_FACE)
         while explorer.More():
             face_count += 1
-            triangulation = BRep_Tool.Triangulation_s(explorer.Current(), TopLoc_Location())
-            if triangulation is None or triangulation.IsNull():
+            triangulation = BRep_Tool.Triangulation_s(TopoDS.Face_s(explorer.Current()), TopLoc_Location())
+            if triangulation is None or triangulation.NbTriangles() == 0:
                 missing_face_count += 1
+            else:
+                native_triangle_count += triangulation.NbTriangles()
             explorer.Next()
 
     if face_count == 0:
@@ -147,6 +152,7 @@ def mesh_and_diagnose(document: Any, linear: float, angular: float) -> dict[str,
         "free_shape_count": labels.Length(),
         "face_count": face_count,
         "missing_triangulated_face_count": missing_face_count,
+        "native_triangle_count": native_triangle_count,
         "named_free_shapes": sorted(set(names))[:256],
     }
 
@@ -157,10 +163,15 @@ def write_glb(document: Any, output_path: Path) -> None:
     from OCP.RWMesh import (  # type: ignore[import-not-found]
         RWMesh_CoordinateSystem_Yup,
         RWMesh_CoordinateSystem_Zup,
+        RWMesh_NameFormat_Product,
     )
     from OCP.TColStd import TColStd_IndexedDataMapOfStringString  # type: ignore[import-not-found]
 
-    writer = RWGltf_CafWriter(os.fspath(output_path), True)
+    from OCP.TCollection import TCollection_AsciiString
+    writer = RWGltf_CafWriter(TCollection_AsciiString(os.fspath(output_path)), True)
+    writer.SetMergeFaces(True)
+    writer.SetNodeNameFormat(RWMesh_NameFormat_Product)
+    writer.SetMeshNameFormat(RWMesh_NameFormat_Product)
     converter = writer.ChangeCoordinateSystemConverter()
     converter.SetInputCoordinateSystem(RWMesh_CoordinateSystem_Zup)
     converter.SetOutputCoordinateSystem(RWMesh_CoordinateSystem_Yup)
@@ -169,6 +180,58 @@ def write_glb(document: Any, output_path: Path) -> None:
     metadata = TColStd_IndexedDataMapOfStringString()
     if not writer.Perform(document, metadata, Message_ProgressRange()):
         raise ValueError("OpenCascade GLB export failed")
+
+
+def glb_metrics(path: Path) -> dict[str, int]:
+    payload = path.read_bytes()
+    if len(payload) < 20 or payload[0:4] != b"glTF" or int.from_bytes(payload[4:8], "little") != 2:
+        raise ValueError("converter output is not a GLB 2 container")
+    if int.from_bytes(payload[8:12], "little") != len(payload):
+        raise ValueError("converter output GLB length is inconsistent")
+    json_length = int.from_bytes(payload[12:16], "little")
+    if payload[16:20] != b"JSON" or 20 + json_length > len(payload):
+        raise ValueError("converter output has no valid leading JSON chunk")
+    document = json.loads(payload[20:20 + json_length].decode("utf-8").rstrip("\x00 "))
+    nodes = document.get("nodes", [])
+    meshes = document.get("meshes", [])
+    accessors = document.get("accessors", [])
+    primitive_counts = [len(mesh.get("primitives", [])) for mesh in meshes]
+    primitives = 0
+    triangles = 0
+    for mesh in meshes:
+        for primitive in mesh.get("primitives", []):
+            primitives += 1
+            accessor_index = primitive.get("indices")
+            if not isinstance(accessor_index, int):
+                accessor_index = primitive.get("attributes", {}).get("POSITION")
+            element_count = 0
+            if isinstance(accessor_index, int) and 0 <= accessor_index < len(accessors):
+                count = accessors[accessor_index].get("count")
+                if isinstance(count, int) and count >= 0:
+                    element_count = count
+            mode = primitive.get("mode", 4)
+            if mode == 4:
+                triangles += element_count // 3
+            elif mode in (5, 6):
+                triangles += max(0, element_count - 2)
+    draw_calls = 0
+    for node in nodes:
+        mesh_index = node.get("mesh")
+        if isinstance(mesh_index, int) and 0 <= mesh_index < len(primitive_counts):
+            draw_calls += primitive_counts[mesh_index]
+    return {
+        "file_bytes": len(payload),
+        "nodes": len(nodes),
+        "meshes": len(meshes),
+        "primitives": primitives,
+        "accessor_derived_triangles": triangles,
+        "materials": len(document.get("materials", [])),
+        "textures": len(document.get("textures", [])),
+        "images": len(document.get("images", [])),
+        "buffers": len(document.get("buffers", [])),
+        "animations": len(document.get("animations", [])),
+        "estimated_draw_calls": draw_calls,
+    }
 
 
 def main() -> int:
@@ -191,22 +254,44 @@ def main() -> int:
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     document = new_document()
+    import_started = time.monotonic()
     read_xcaf(input_path, args.input_format, document)
+    import_duration_ms = max(0, round((time.monotonic() - import_started) * 1000))
+    tessellation_started = time.monotonic()
     diagnostics = mesh_and_diagnose(document, args.linear_deflection_mm, args.angular_deflection_rad)
+    tessellation_duration_ms = max(0, round((time.monotonic() - tessellation_started) * 1000))
+    export_started = time.monotonic()
     write_glb(document, output_path)
+    export_duration_ms = max(0, round((time.monotonic() - export_started) * 1000))
     if not output_path.is_file() or output_path.stat().st_size == 0:
         raise ValueError("converter did not produce a non-empty GLB")
+    output_metrics = glb_metrics(output_path)
 
     receipt = {
-        "schema_version": "btc-python-ocp-conversion-receipt/1.0",
+        "schema_version": "btc-python-ocp-conversion-receipt/1.1",
         "converter": {"id": CONVERTER_ID, "version": CONVERTER_VERSION},
         "engine": {"id": "cadquery-ocp", "version": ocp_version()},
         "input": {"format": args.input_format, "sha256": source_sha256, "bytes": input_path.stat().st_size},
         "output": {"format": "glb", "sha256": sha256_file(output_path), "bytes": output_path.stat().st_size},
         "coordinates": {"input_length_unit": "mm", "output_length_unit": "m", "input_up_axis": "Z", "output_up_axis": "Y"},
-        "tessellation": {"linear_deflection_mm": args.linear_deflection_mm, "angular_deflection_rad": args.angular_deflection_rad},
+        "parameters": {
+            "version": PARAMETER_VERSION,
+            "merge_faces": True,
+            "node_name_format": "product",
+            "mesh_name_format": "product",
+            "preserve_xcaf_names": True,
+            "preserve_xcaf_colors": True,
+            "linear_deflection_mm": args.linear_deflection_mm,
+            "angular_deflection_rad": args.angular_deflection_rad,
+        },
         "diagnostics": diagnostics,
-        "duration_ms": max(0, round((time.monotonic() - started) * 1000)),
+        "glb_metrics": output_metrics,
+        "timing_ms": {
+            "import": import_duration_ms,
+            "tessellation": tessellation_duration_ms,
+            "export": export_duration_ms,
+            "total": max(0, round((time.monotonic() - started) * 1000)),
+        },
     }
     receipt_path.write_text(json.dumps(receipt, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
     print(json.dumps(receipt, sort_keys=True, separators=(",", ":")))

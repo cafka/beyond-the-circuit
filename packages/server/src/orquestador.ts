@@ -225,7 +225,15 @@ export class Orquestador {
       fallos: sesion.fallos,
       modelos: this.d.proveedores.map((p) => p.modelo),
       config: this.d.config.comparacion,
+      fabricantesConocidos: this.fabricantesConocidos,
     });
+  }
+
+  private fabricantesConocidos: readonly string[] = [];
+
+  /** Alias de publicadores (registro/descriptores) usados para comparar modelos con y sin prefijo de fabricante. */
+  definirFabricantesConocidos(nombres: readonly string[]): void {
+    this.fabricantesConocidos = nombres;
   }
 
   private async evaluar(sesion: Sesion): Promise<IdentificationResult> {

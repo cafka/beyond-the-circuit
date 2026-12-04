@@ -338,6 +338,137 @@ describe("catalog core aggregate repositories", () => {
     }
   });
 
+  it("copies arbitrary-depth entity hierarchies parent-first and rejects invalid graphs atomically", () => {
+    const temporary = createTemporaryCatalogDatabase({ prefix: "btc-successor-entity-order" });
+    try {
+      runCatalogMigrations(temporary.connection);
+      const repository = new AnalysisRepository(temporary.connection);
+      const predecessorId = "analysis-hierarchy";
+      const predecessor: AnalysisAggregate = {
+        ...analysisAggregate(predecessorId),
+        entities: [{
+          schema_version: "1.0",
+          id: "z-board-parent",
+          analysis_version_id: predecessorId,
+          kind: "board",
+          parent_id: null,
+          stable_key: "board",
+          label: "Board",
+        }, {
+          schema_version: "1.0",
+          id: "m-component-child",
+          analysis_version_id: predecessorId,
+          kind: "component",
+          parent_id: "z-board-parent",
+          stable_key: "component",
+          label: "Component",
+        }, {
+          schema_version: "1.0",
+          id: "a-label-grandchild",
+          analysis_version_id: predecessorId,
+          kind: "label",
+          parent_id: "m-component-child",
+          stable_key: "label",
+          label: "Label",
+        }],
+      };
+      repository.save(predecessor);
+
+      const insertSuccessor = temporary.connection.prepare(
+        `INSERT INTO analysis_versions(
+           id, catalog_entry_id, predecessor_id, schema_version, rules_version, status,
+           created_at, published_at, supersede_reason
+         ) VALUES (?, NULL, ?, '1.0', 'rules-2', 'draft', ?, NULL, 'repository regression')`,
+      );
+      const mappedIds = {
+        "z-board-parent": "successor-z-board-parent",
+        "m-component-child": "successor-m-component-child",
+        "a-label-grandchild": "successor-a-label-grandchild",
+      };
+      insertSuccessor.run(["analysis-successor", predecessorId, CREATED_AT]);
+      const successor = repository.initializeSuccessor({
+        predecessorId,
+        successorId: "analysis-successor",
+        identificationSnapshotId: "snapshot-successor",
+        entityIdsByPredecessorId: mappedIds,
+      });
+
+      const insertionOrder = temporary.connection.prepare(
+        "SELECT id FROM entities WHERE analysis_version_id = ? ORDER BY rowid",
+      ).all(["analysis-successor"]).map((row) => row.id);
+      expect(insertionOrder).toEqual([
+        "successor-z-board-parent",
+        "successor-m-component-child",
+        "successor-a-label-grandchild",
+      ]);
+      expect(successor.entities).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: "successor-z-board-parent",
+          analysis_version_id: "analysis-successor",
+          parent_id: null,
+        }),
+        expect.objectContaining({
+          id: "successor-m-component-child",
+          analysis_version_id: "analysis-successor",
+          parent_id: "successor-z-board-parent",
+        }),
+        expect.objectContaining({
+          id: "successor-a-label-grandchild",
+          analysis_version_id: "analysis-successor",
+          parent_id: "successor-m-component-child",
+        }),
+      ]));
+      expect(repository.getById(predecessorId)?.entities).toEqual(
+        expect.arrayContaining(predecessor.entities.map((entity) => expect.objectContaining(entity))),
+      );
+      expect(successor.entities.every((entity) =>
+        entity.analysis_version_id === "analysis-successor"
+        && !predecessor.entities.some((original) => original.id === entity.id)
+        && (entity.parent_id === null || !predecessor.entities.some((original) => original.id === entity.parent_id))
+      )).toBe(true);
+
+      temporary.connection.prepare(
+        "UPDATE entities SET parent_id = ? WHERE id = ?",
+      ).run(["a-label-grandchild", "z-board-parent"]);
+      insertSuccessor.run(["analysis-cycle-successor", predecessorId, CREATED_AT]);
+      expect(() => repository.initializeSuccessor({
+        predecessorId,
+        successorId: "analysis-cycle-successor",
+        identificationSnapshotId: "snapshot-cycle-successor",
+        entityIdsByPredecessorId: mappedIds,
+      })).toThrow(/parent cycle involving: a-label-grandchild, m-component-child, z-board-parent/i);
+      expect(temporary.connection.prepare(
+        "SELECT COUNT(*) AS count FROM identification_inputs WHERE analysis_version_id = ?",
+      ).get(["analysis-cycle-successor"])).toMatchObject({ count: 0 });
+      expect(temporary.connection.prepare(
+        "SELECT COUNT(*) AS count FROM entities WHERE analysis_version_id = ?",
+      ).get(["analysis-cycle-successor"])).toMatchObject({ count: 0 });
+
+      temporary.connection.prepare(
+        "UPDATE entities SET parent_id = NULL WHERE id = ?",
+      ).run(["z-board-parent"]);
+      repository.save(analysisAggregate("analysis-external-parent"));
+      temporary.connection.prepare(
+        "UPDATE entities SET parent_id = ? WHERE id = ?",
+      ).run(["board-analysis-external-parent", "a-label-grandchild"]);
+      insertSuccessor.run(["analysis-missing-parent-successor", predecessorId, CREATED_AT]);
+      expect(() => repository.initializeSuccessor({
+        predecessorId,
+        successorId: "analysis-missing-parent-successor",
+        identificationSnapshotId: "snapshot-missing-parent-successor",
+        entityIdsByPredecessorId: mappedIds,
+      })).toThrow(/a-label-grandchild references missing parent board-analysis-external-parent outside analysis analysis-hierarchy/i);
+      expect(temporary.connection.prepare(
+        "SELECT COUNT(*) AS count FROM identification_inputs WHERE analysis_version_id = ?",
+      ).get(["analysis-missing-parent-successor"])).toMatchObject({ count: 0 });
+      expect(temporary.connection.prepare(
+        "SELECT COUNT(*) AS count FROM entities WHERE analysis_version_id = ?",
+      ).get(["analysis-missing-parent-successor"])).toMatchObject({ count: 0 });
+    } finally {
+      temporary.close();
+    }
+  });
+
   it("uses caller-owned transaction contexts and rolls back the whole aggregate", () => {
     const temporary = createTemporaryCatalogDatabase({ prefix: "btc-core-repository-rollback" });
     try {

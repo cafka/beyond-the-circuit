@@ -75,6 +75,23 @@ export const CatalogEntryResponseSchema = z.strictObject({
 });
 export type CatalogEntryResponse = z.infer<typeof CatalogEntryResponseSchema>;
 
+export const CatalogEntryListItemSchema = z.strictObject({
+  catalog_entry_id: IdSchema,
+  title: z.string().trim().min(1),
+  active_analysis_version_id: IdSchema,
+  published_at: TimestampSchema,
+  has_glb: z.boolean(),
+  has_geometry: z.boolean().optional(),
+  component_count: z.number().int().nonnegative(),
+  card_count: z.number().int().nonnegative(),
+});
+export type CatalogEntryListItem = z.infer<typeof CatalogEntryListItemSchema>;
+
+export const CatalogEntryListResponseSchema = z.strictObject({
+  entries: z.array(CatalogEntryListItemSchema),
+});
+export type CatalogEntryListResponse = z.infer<typeof CatalogEntryListResponseSchema>;
+
 export const CatalogViewerResponseSchema = z.strictObject({
   schema_version: CatalogSchemaVersionSchema,
   catalog_entry_id: IdSchema,

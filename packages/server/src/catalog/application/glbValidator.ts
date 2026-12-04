@@ -1,4 +1,4 @@
-import type { BoardFace, GlbArtifactReference } from "@btc/shared";
+import { GLTF_SCENE_ROOT_SENTINEL, type BoardFace, type GlbArtifactReference } from "@btc/shared";
 import type { ArtifactStore } from "../ports";
 import {
   ArtifactLifecycleCoordinator,
@@ -431,7 +431,7 @@ export class GlbValidator {
     this.checkTransforms(nodes, diagnostics);
     this.checkBuffers(parsed.bin, buffers, bufferViews, accessors, diagnostics);
     this.checkGraphReferences(parsed.json, nodes, meshes, materials, accessors, textures, images, counts, diagnostics);
-    this.checkRootsAndMappings(nodes, request.roots, request.mappings, diagnostics);
+    this.checkRootsAndMappings(parsed.json, nodes, request.roots, request.mappings, diagnostics);
     measuredDimensionsMm = this.measureDimensions(nodes, meshes, accessors);
     this.checkDimensions(request.dimensions, measuredDimensionsMm, diagnostics);
 
@@ -692,6 +692,7 @@ export class GlbValidator {
   }
 
   private checkRootsAndMappings(
+    json: JsonObject,
     nodes: JsonObject[],
     roots: GlbRootManifest,
     mappings: readonly GlbMappingExpectation[],
@@ -733,7 +734,28 @@ export class GlbValidator {
       }
       return found;
     };
+    const sceneSubtree = (): Set<number> => {
+      const scenes = objectArray(json.scenes);
+      const sceneIndex = json.scene === undefined ? 0 : readIndex(json.scene);
+      if (sceneIndex === null || sceneIndex >= scenes.length) {
+        diagnostics.add("scene_root_invalid", "scene", "Default glTF scene must resolve before using the scene-root sentinel");
+        return new Set<number>();
+      }
+      const roots = safeArray(scenes[sceneIndex]?.nodes)
+        .map(readIndex)
+        .filter((index): index is number => index !== null && index < nodes.length);
+      if (roots.length === 0) {
+        diagnostics.add("scene_root_invalid", `scenes.${sceneIndex}.nodes`, "Default glTF scene has no valid roots");
+        return new Set<number>();
+      }
+      const result = new Set<number>();
+      roots.forEach((root) => descendants(root).forEach((node) => result.add(node)));
+      return result;
+    };
     const resolvedRoots = rootEntries.map((root) => {
+      if (root.name === GLTF_SCENE_ROOT_SENTINEL) {
+        return { ...root, index: null, subtree: sceneSubtree() };
+      }
       const index = resolve(root.name, root.label);
       return { ...root, index, subtree: index === null ? new Set<number>() : descendants(index) };
     });

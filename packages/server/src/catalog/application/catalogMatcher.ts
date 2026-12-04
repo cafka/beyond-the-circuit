@@ -22,6 +22,7 @@ import {
 import type { ArtifactStore, SqliteConnectionPort } from "../ports";
 import {
   IDENTITY_VERIFICATION_RULES_VERSION,
+  identityComparisonKey,
   normalizeIdentityForComparison,
   type PlannerIdentityScope,
   type VerifiedIdentityDimension,
@@ -283,7 +284,13 @@ export class CatalogMatcher {
           && scopeExplicitlyEncompasses(source.applicability, request.requestedIdentity.applicability)
           && intervalIsReadableAndCurrent(source.applicability, decidedAt);
       }));
-      const values = sortedUnique(valid.map((claim) => normalized(claim.attribute.value as string)!));
+      // Same equivalence key as the verifier: a model with or without a leading manufacturer name is the same model.
+      const manufacturerNames = [
+        catalogIdentity.get("manufacturer")?.value ?? null,
+        requestedDimension(request.requestedIdentity, "manufacturer").value,
+      ].filter((name): name is string => name !== null);
+      const values = sortedUnique(valid.map((claim) =>
+        identityComparisonKey(dimension, claim.attribute.value as string, {}, manufacturerNames)));
       catalogIdentity.set(dimension, {
         value: values.length === 1 ? valid[0]!.attribute.value as string : null,
         normalized: values.length === 1 ? values[0]! : null,
@@ -292,7 +299,8 @@ export class CatalogMatcher {
 
       const requested = requestedDimension(request.requestedIdentity, dimension);
       const catalog = catalogIdentity.get(dimension)!;
-      const requestedValue = requested.comparison_value ?? normalized(requested.value);
+      // Normalization is idempotent, so verifier keys and raw spellings compare on the same footing.
+      const requestedValue = normalized(requested.comparison_value ?? requested.value);
       const compatible = requestedValue === null && catalog.normalized === null
         ? true
         : requestedValue !== null && catalog.normalized !== null && requestedValue === catalog.normalized;

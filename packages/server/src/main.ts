@@ -31,7 +31,22 @@ try {
     config: catalogStartupConfigFromEnvironment(raiz, resolve(raiz, "packages/web"), process.env),
     adapters: { mode: "disabled" },
     registro,
+    // El pipeline de catálogo solo se habilita con identificación real: nunca se encadena un resultado simulado.
+    ...(modo === "real" ? {
+      pipeline: {
+        publisherCatalogDir: resolve(raiz, process.env.BTC_PUBLISHER_CATALOG_DIR ?? "config/publisher-catalog"),
+        projectRoot: raiz,
+        converterScriptPath: resolve(raiz, "packages/server/scripts/convert-step.py"),
+        converterRequirementsPath: resolve(raiz, "packages/server/scripts/requirements-cad-conversion.txt"),
+        configuredPython: process.env.BTC_CAD_PYTHON,
+        ecadVendorRoot: resolve(raiz, "packages/server/vendor/inside-the-circuit"),
+        ecadLibrary: { footprintDir: process.env.ITC_KICAD_FOOTPRINT_DIR, modelDir: process.env.ITC_KICAD_MODEL_DIR },
+        ecadRequirementsPath: resolve(raiz, "packages/server/scripts/requirements-ecad.txt"),
+        ecadPython: process.env.BTC_ECAD_PYTHON,
+      },
+    } : {}),
   });
+  arranque.orquestador.definirFabricantesConocidos(catalog.publisherNames);
   app = await crearApp({
     config: cfg,
     orquestador: arranque.orquestador,

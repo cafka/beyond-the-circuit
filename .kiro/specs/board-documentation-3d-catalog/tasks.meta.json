@@ -1505,6 +1505,28 @@
         "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
         "timestamp": 1796320369045
       }
+    ],
+    "19.6 Execute the automated real Raspberry Pi 5 E2E and verify functional stages": [
+      {
+        "executionId": "5e7db6fa-9044-4154-84da-551adcff6052",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796348805991
+      },
+      {
+        "executionId": "7136af5d-e1c9-471c-a417-a24866285e21",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796381655043
+      },
+      {
+        "executionId": "843a31bd-7529-4205-9a5c-75f6ea3004ef",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796395255713
+      },
+      {
+        "executionId": "57575c7b-e409-4e53-8e8a-7a3dda6437d1",
+        "chatSessionId": "sess_7835e44b-2029-448d-8c54-70bcb3d7af6c",
+        "timestamp": 1796395412310
+      }
     ]
   }
 }

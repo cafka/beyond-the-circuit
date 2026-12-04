@@ -284,3 +284,42 @@ describe("comparador: propiedades (tarea 4.5)", () => {
     );
   });
 });
+
+describe("comparador: modelo con y sin prefijo de fabricante", () => {
+  it("«Ejemplo Labs Placa Demo X1» y «Placa Demo X1» son el mismo candidato; se muestra la forma completa", () => {
+    const r = cmp([
+      reg("i1", A, placa({ modelo_comercial: "Ejemplo Labs Placa Demo X1" })),
+      reg("i1", B, placa({ modelo_comercial: "Placa Demo X1" })),
+    ]);
+    expect(r.estado).toBe("candidata_consistente");
+    expect(r.contradicciones).toHaveLength(0);
+    expect(r.candidatos).toHaveLength(1);
+    expect(r.identidad?.modelo_comercial).toBe("Ejemplo Labs Placa Demo X1");
+  });
+
+  it("reconoce el alias de publicador aunque un modelo no informe fabricante", () => {
+    const r = comparar({
+      observaciones: [
+        reg("i1", A, placa({ fabricante: null, modelo_comercial: "Acme Corp Placa 1" })),
+        reg("i1", B, placa({ fabricante: null, modelo_comercial: "Placa 1" })),
+      ],
+      fallos: [],
+      modelos: [A, B],
+      config: cfg,
+      fabricantesConocidos: ["Acme Corp"],
+    });
+    expect(r.candidatos).toHaveLength(1);
+    expect(r.contradicciones).toHaveLength(0);
+  });
+
+  it("revisión o variante distinta sigue siendo contradicción de identidad", () => {
+    for (const [a, b] of [
+      ["Ejemplo Labs Placa Demo R3", "Placa Demo R4"],
+      ["Ejemplo Labs Placa Demo R3 SMD", "Placa Demo R3 DIP"],
+    ] as const) {
+      const r = cmp([reg("i1", A, placa({ modelo_comercial: a })), reg("i1", B, placa({ modelo_comercial: b }))]);
+      expect(r.estado).toBe("ambigua");
+      expect(r.contradicciones).toContainEqual(expect.objectContaining({ atributo: "modelo_comercial", nivel: "identidad" }));
+    }
+  });
+});

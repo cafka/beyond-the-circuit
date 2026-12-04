@@ -15,7 +15,7 @@ import type {
   Procedencia,
 } from "@btc/shared";
 import type { Config } from "../config";
-import { compactar, compararValores } from "./normalizar";
+import { compactar, compactarModelo, compararValores, grafiaMasCompleta } from "./normalizar";
 
 /**
  * Comparador (design.md §6): función pura y determinista sobre TODAS las observaciones
@@ -34,6 +34,8 @@ export interface EntradaComparacion {
   /** Modelos principales esperados por imagen (normalmente dos). */
   modelos: readonly string[];
   config: Config["comparacion"];
+  /** Nombres y alias de publicadores conocidos; se ignoran como prefijo al comparar modelos comerciales. */
+  fabricantesConocidos?: readonly string[];
 }
 
 export interface ResultadoComparacion {
@@ -202,6 +204,13 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
   // Observaciones utilizables: no descartan la placa y su imagen no fue declarada sin placa.
   const utiles = obs.filter((o) => presenciaPorImagen.get(o.imagen_id) !== "sin_placa" && o.observacion.presencia_de_placa !== false);
   const modelosConObservacion = new Set(utiles.map((o) => o.modelo));
+  // Nombres de fabricante conocidos: los propuestos en la sesión y los alias del registro de publicadores.
+  const fabricantes = [
+    ...(entrada.fabricantesConocidos ?? []),
+    ...utiles.flatMap((o) => (o.observacion.fabricante ? [o.observacion.fabricante] : [])),
+  ];
+  const claveValor = (atributo: string, valor: string) =>
+    atributo === "modelo_comercial" ? compactarModelo(valor, fabricantes) : compactar(valor);
 
   // 2. Hallazgos por atributo (§6.2, §6.3).
   const consenso: Partial<Record<AtributoComparable, string | null>> = {};
@@ -222,13 +231,15 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
     }
     const grupos = new Map<string, Procedencia[]>();
     for (const v of valores) {
-      const k = compactar(v.valor);
+      const k = claveValor(atributo, v.valor);
       grupos.set(k, [...(grupos.get(k) ?? []), v]);
     }
     const listaGrupos = [...grupos.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, g]) => g);
     if (listaGrupos.length === 1) {
       const unico = listaGrupos[0]!;
-      consenso[atributo] = unico[0]!.valor;
+      consenso[atributo] = atributo === "modelo_comercial"
+        ? unico.map((v) => v.valor).reduce(grafiaMasCompleta)
+        : unico[0]!.valor;
       const modelosQueLoAportan = new Set(unico.map((v) => v.modelo));
       if (atributo === "modelo_comercial") apoyosModeloComercial = modelosQueLoAportan.size;
       if (modelosQueLoAportan.size < modelosConObservacion.size) {
@@ -315,12 +326,16 @@ export function comparar(entrada: EntradaComparacion): ResultadoComparacion {
       ATRIBUTOS_CANDIDATO.filter((a) => !clasificacion.includes(a)).every((a) => {
         const x = b.atributos[a];
         const y = propio[a];
-        return x === null || y === null || compactar(x) === compactar(y);
+        return x === null || y === null || claveValor(a, x) === claveValor(a, y);
       }),
     );
     const fuente = procedencia(o, o.observacion.modelo_comercial ?? "");
     if (compatible) {
       for (const a of ATRIBUTOS_CANDIDATO) compatible.atributos[a] ??= propio[a];
+      // Se muestra la grafía del modelo calificada por fabricante; ambas grafías siguen en `fuentes`.
+      if (compatible.atributos.modelo_comercial !== null && propio.modelo_comercial !== null) {
+        compatible.atributos.modelo_comercial = grafiaMasCompleta(compatible.atributos.modelo_comercial, propio.modelo_comercial);
+      }
       compatible.fuentes.push(fuente);
     } else {
       borradores.push({ atributos: propio, fuentes: [fuente] });

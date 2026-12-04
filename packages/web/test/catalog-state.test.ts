@@ -48,7 +48,7 @@ const catalog = {
 
 function viewer(componentIds: string[] = ["component-1"]): CatalogViewerResponse {
   const unavailable = { available: false, mapping_id: null, geometry_part_id: null } as const;
-  const faceCoverage = (face: "front" | "rear") => ({
+  const faceCoverage = <F extends "front" | "rear">(face: F) => ({
     face,
     state: "unavailable" as const,
     supported_region_ids: [],

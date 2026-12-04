@@ -24,12 +24,19 @@ import {
 import {
   catalogAnalysisRoutes,
   registerArtifactRoutes,
+  registerCatalogListRoutes,
   registerCatalogReadRoutes,
   registerValidationRoutes,
   type DeterministicValidationCoordinator,
   type ViewerProjectionInput,
 } from "./api";
 import { PartialGeometryBuilder } from "./domain";
+import { GenericCatalogPipeline } from "./application/genericCatalogPipeline";
+import { buildPythonOcpConverterArguments } from "./application/groupedRealCycleSupport";
+import { IsolatedProcessCadConverter } from "./infrastructure/conversion/cadConverter";
+import { detectPythonOcpRuntime } from "./infrastructure/conversion/pythonOcpRuntime";
+import { EcadBuilder, detectEcadRuntime } from "./infrastructure/ecad";
+import { loadPublisherCatalog } from "./infrastructure/retrieval/adapters/publisherCatalog";
 import { LocalArtifactStore } from "./infrastructure/artifacts";
 import {
   AnalysisRepository,
@@ -64,7 +71,7 @@ import type {
 } from "./ports";
 import { BudgetGuardError } from "./application/budgetGuard";
 
-const DEFAULT_MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_ARTIFACT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 const DEFAULT_SWEEP_BATCH = 100;
 const DEFAULT_RETRIEVAL_REDIRECTS = 2;
@@ -120,7 +127,23 @@ export interface CatalogManagedResource {
   close(): void | Promise<void>;
 }
 
+/** Enables the board-neutral photo-to-catalog pipeline: public HTTPS retrieval and local CAD conversion (Steering 7.3). */
+export interface CatalogPipelineStartupOptions {
+  readonly publisherCatalogDir: string;
+  readonly projectRoot: string;
+  readonly converterScriptPath: string;
+  readonly converterRequirementsPath: string;
+  readonly configuredPython?: string | undefined;
+  /** Vendored Inside the Circuit board-library (`packages/server/vendor/inside-the-circuit`). Omit to disable the native ECAD route. */
+  readonly ecadVendorRoot?: string | undefined;
+  readonly ecadRequirementsPath?: string | undefined;
+  readonly ecadPython?: string | undefined;
+  /** Optional local KiCad footprint/3D libraries. Without them no library package body is added. */
+  readonly ecadLibrary?: { readonly footprintDir?: string | undefined; readonly modelDir?: string | undefined } | undefined;
+}
+
 export interface CreateCatalogRuntimeOptions {
+  readonly pipeline?: CatalogPipelineStartupOptions;
   readonly config: CatalogStartupConfig;
   readonly adapters?: CatalogAdapterConfiguration;
   readonly registro?: Pick<Registro, "log">;
@@ -169,6 +192,11 @@ export interface CatalogRuntime {
   readonly sourceAdapters: readonly SourceAdapter[];
   readonly resourceRetriever: ResourceRetriever;
   readonly cadConverter: CadConverter;
+  /** Present only when the real photo-to-catalog pipeline was enabled at startup. */
+  readonly pipeline: GenericCatalogPipeline | null;
+  readonly pipelineStatus: { readonly converter: "available" | "unavailable"; readonly converterMessage: string | null; readonly publisherCatalogWarnings: readonly string[] } | null;
+  /** Publisher names and aliases from the versioned descriptors and registry (used to compare model strings). */
+  readonly publisherNames: readonly string[];
   readonly repositories: {
     readonly analyses: AnalysisRepository;
     readonly sources: SourceRepository;
@@ -426,6 +454,113 @@ export async function createCatalogRuntime(options: CreateCatalogRuntimeOptions)
       : [...(adapterConfiguration.managedResources ?? [])];
     let closed = false;
 
+    let pipeline: GenericCatalogPipeline | null = null;
+    let pipelineStatus: CatalogRuntime["pipelineStatus"] = null;
+    const publisherNames: string[] = [];
+    if (options.pipeline !== undefined) {
+      const catalog = await loadPublisherCatalog(options.pipeline.publisherCatalogDir);
+      for (const descriptor of catalog.descriptors) publisherNames.push(descriptor.publisher.name);
+      for (const entry of catalog.registry.publishers) publisherNames.push(entry.name, ...entry.aliases);
+      const domains = new Map<string, readonly string[]>();
+      for (const descriptor of catalog.descriptors) domains.set(descriptor.publisher.name, descriptor.publisher.domains);
+      for (const entry of catalog.registry.publishers) domains.set(entry.name, entry.domains);
+      let converter: CadConverter = new DisabledCadConverter();
+      let converterIdentity = { id: converter.id, version: converter.version, canConvert: false };
+      let converterMessage: string | null = null;
+      try {
+        const runtime = await detectPythonOcpRuntime({
+          requirementsPath: options.pipeline.converterRequirementsPath,
+          cwd: options.pipeline.projectRoot,
+          configuredPython: options.pipeline.configuredPython,
+        });
+        const real = new IsolatedProcessCadConverter({
+          id: "btc-python-ocp-step-glb",
+          version: "1.1.0",
+          executableId: "cadquery-ocp",
+          executableVersion: runtime.packageVersion,
+          executablePath: runtime.executablePath,
+          privateWorkingRoot: options.config.privateWorkingRoot,
+          inputFormats: [{ format: "step", extension: "step" }],
+          parameterSets: [{ version: "2.0", rules: {} }],
+          fixedEnvironment: {},
+          maxInputBytes: 500 * 1024 * 1024,
+          receiptFileSuffix: ".receipt.json",
+          buildArguments: ({ inputPath, outputPath, inputFormat, inputSha256 }) => buildPythonOcpConverterArguments({
+            launcherArguments: runtime.launcherArguments,
+            converterScriptPath: options.pipeline!.converterScriptPath,
+            inputPath,
+            outputPath,
+            inputFormat,
+            inputSha256,
+          }),
+          store: artifactStore,
+          artifactLifecycle,
+          connection,
+          recorder: operationalRecorder,
+          nextId: randomUUID,
+        });
+        converter = real;
+        converterIdentity = { id: real.id, version: real.version, canConvert: true };
+      } catch (error) {
+        converterMessage = error instanceof Error ? error.message : "CAD converter unavailable";
+      }
+      let ecadBuilder: EcadBuilder | undefined;
+      let ecadMessage: string | null = null;
+      if (options.pipeline.ecadVendorRoot !== undefined && options.pipeline.ecadRequirementsPath !== undefined) {
+        try {
+          ecadBuilder = new EcadBuilder(await detectEcadRuntime({
+            requirementsPath: options.pipeline.ecadRequirementsPath,
+            vendorRoot: options.pipeline.ecadVendorRoot,
+            cwd: options.pipeline.projectRoot,
+            configuredPython: options.pipeline.ecadPython ?? options.pipeline.configuredPython,
+            library: options.pipeline.ecadLibrary,
+          }), { workRoot: options.config.privateWorkingRoot });
+        } catch (error) {
+          ecadMessage = error instanceof Error ? error.message : "ECAD runtime unavailable";
+        }
+      }
+      pipeline = new GenericCatalogPipeline({
+        ecadBuilder,
+        ecadUnavailableReason: ecadMessage ?? undefined,
+        evidenceResolution: services.evidenceResolution,
+        educationalCards: services.educationalCards,
+        partialGeometryBuilder: services.partialGeometryBuilder,
+        connection,
+        artifactStore,
+        artifactLifecycle,
+        recorder: operationalRecorder,
+        analysisIngestor: services.analysisIngestor,
+        identityVerifier: services.identityVerifier,
+        catalogMatcher: services.catalogMatcher,
+        findingNormalization: services.sourceFindingNormalization,
+        glbValidator: services.glbValidator,
+        cadConverter: converter,
+        converterIdentity,
+        descriptorAdapters: catalog.descriptorAdapters,
+        registry: catalog.registry,
+        discoveryPolicy: catalog.discoveryPolicy,
+        publisherDomains: domains,
+        now,
+        maxArtifactBytes: options.config.maxArtifactBytes,
+      });
+      if (ecadMessage !== null) converterMessage = [converterMessage, ecadMessage].filter(Boolean).join(" | ");
+      pipelineStatus = {
+        converter: converterIdentity.canConvert ? "available" : "unavailable",
+        converterMessage,
+        publisherCatalogWarnings: catalog.warnings,
+      };
+    }
+    const activePipeline = pipeline;
+    const routeIngestor: Pick<AnalysisIngestor, "ingest"> = activePipeline === null
+      ? services.analysisIngestor
+      : {
+        ingest: (input) => {
+          const ingested = services.analysisIngestor.ingest(input);
+          void activePipeline.runJob(ingested.job.id, `analysis-${ingested.analysis.analysis.id}`);
+          return ingested;
+        },
+      };
+
     const runtime: CatalogRuntime = {
       connection,
       artifactStore,
@@ -434,13 +569,16 @@ export async function createCatalogRuntime(options: CreateCatalogRuntimeOptions)
       sourceAdapters,
       resourceRetriever,
       cadConverter,
+      pipeline: activePipeline,
+      pipelineStatus,
+      publisherNames,
       repositories,
       services,
       async registerRoutes(app): Promise<void> {
         await app.register(async (catalogScope) => {
           await catalogScope.register(catalogAnalysisRoutes, {
             connection,
-            analysisIngestor: services.analysisIngestor,
+            analysisIngestor: routeIngestor,
             reanalysisService: services.reanalysis,
             reanalysisRulesVersion: CATALOG_RULES_VERSION,
             reanalysisAdapters: adapterReferences(sourceAdapters, cadConverter),
@@ -450,6 +588,7 @@ export async function createCatalogRuntime(options: CreateCatalogRuntimeOptions)
             artifactStore,
             artifactLifecycle,
           });
+          await registerCatalogListRoutes(catalogScope, { connection });
           await registerCatalogReadRoutes(catalogScope, {
             connection,
             viewerProjectionService: services.viewerProjection,

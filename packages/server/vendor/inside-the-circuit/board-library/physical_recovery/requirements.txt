@@ -1,0 +1,9 @@
+# Optional local recovery helpers. Existing native CAD fallback remains usable
+# when these dependencies are unavailable. No installation during integration.
+numpy
+scipy
+shapely
+opencv-python-headless
+Pillow
+# Existing document runtime; use a version with Page.find_tables.
+PyMuPDF>=1.23

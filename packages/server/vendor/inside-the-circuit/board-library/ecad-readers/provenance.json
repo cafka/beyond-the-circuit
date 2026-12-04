@@ -1,0 +1,43 @@
+{
+  "delivery": "User-supplied ECAD backups 2026-11-28",
+  "files": [
+    {
+      "source": "altium_nano_esp32_prueba_real/altium_reader_subset.py",
+      "sha256": "4c2400a27726030334fa86778a82e5ecb797de9581273fdd07f472291c957f09",
+      "integrated": "altium.py",
+      "adaptation": "Extract reader/geometry helpers; omit standalone examples and output-name assumptions. Gerber sibling import renamed."
+    },
+    {
+      "source": "kicad_geometria_11_placas/kicad_contour_generic.py",
+      "sha256": "df2c8031df1a27058ec2b94a6eb616d30d33fc381021296d140c67ba029fa506",
+      "integrated": "kicad.py",
+      "adaptation": "Extract reader/geometry helpers; omit standalone examples and output-name assumptions. Gerber sibling import renamed."
+    },
+    {
+      "source": "respaldo_ecad_gerber_20261128/pcb_profile.py",
+      "sha256": "626e0d454fbe4a3334f1856b51551104753d95f6953ea405d3cb21eb95874de2",
+      "integrated": "excellon.py",
+      "adaptation": "Extract reader/geometry helpers; omit standalone examples and output-name assumptions. Gerber sibling import renamed."
+    },
+    {
+      "source": "respaldo_ecad_gerber_20261128/gerber_layers.py",
+      "sha256": "c58a4a44d6ee660d15b673cd57dac6379f8e9d1b7a6e4557b6648b7d17b9ae61",
+      "integrated": "gerber.py",
+      "adaptation": "Extract reader/geometry helpers; omit standalone examples and output-name assumptions. Gerber sibling import renamed."
+    },
+    {
+      "source": "Inside_the_Circuit_respaldo_ECAD_2026-11-28/Inside_the_Circuit_ECAD/original/render_pcb.py",
+      "sha256": "37a09bd225571d7ffb8e0cfa176b9c034686c76b400a5c05a8220c84c049df47",
+      "integrated": "eagle.py",
+      "adaptation": "Extract reader/geometry helpers; omit standalone examples and output-name assumptions. Gerber sibling import renamed."
+    },
+    {
+      "source": "nano_esp32_ensamblaje_combinado/compose_registered.py",
+      "sha256": "b61ae0308877796cf8cecdb2bbe17a0538633ba0b8c34fc37ed0aee597b5023b",
+      "integrated": "compose.py",
+      "adaptation": "Extract reader/geometry helpers; omit standalone examples and output-name assumptions. Gerber sibling import renamed."
+    }
+  ],
+  "sourceAssetsRedistributed": false,
+  "historicalResultsNotRerun": true
+}

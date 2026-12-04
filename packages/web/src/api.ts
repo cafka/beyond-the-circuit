@@ -4,7 +4,7 @@ export type RespuestaApi = { ok: true; resultado: IdentificationResult } | { ok:
 
 export interface ClienteApi {
   config(): Promise<ConfigPublica | null>;
-  crear(bytes: Uint8Array, mime: string, idioma: Idioma, escenario?: string): Promise<RespuestaApi>;
+  crear(bytes: Uint8Array, mime: string, idioma: Idioma): Promise<RespuestaApi>;
   agregar(id: string, bytes: Uint8Array, mime: string, idioma: Idioma): Promise<RespuestaApi>;
   /** Analiza la última foto por separado reutilizando las respuestas ya obtenidas (sin consultas nuevas). */
   separar(id: string): Promise<RespuestaSeparar>;
@@ -49,8 +49,7 @@ export function crearClienteApi(base = ""): ClienteApi {
         return null;
       }
     },
-    crear: (bytes, mime, idioma, escenario) =>
-      enviar("/api/identifications", bytes, mime, { "x-idioma": idioma, ...(escenario ? { "x-escenario": escenario } : {}) }),
+    crear: (bytes, mime, idioma) => enviar("/api/identifications", bytes, mime, { "x-idioma": idioma }),
     async separar(id) {
       try {
         const r = await fetch(`${base}/api/identifications/${encodeURIComponent(id)}/separar`, {

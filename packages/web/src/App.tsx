@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { LIMITES_IMAGEN_POR_DEFECTO, type ConfigPublica, type IdentificationResult, type Idioma, type LimitesImagen } from "@btc/shared";
+import { identificacionApta as esApta, LIMITES_IMAGEN_POR_DEFECTO, type ConfigPublica, type IdentificationResult, type Idioma, type LimitesImagen } from "@btc/shared";
 import { crearClienteApi, type ClienteApi } from "./api";
+import { CatalogEntryList, PhotoCatalogFlow } from "./catalog/HomeCatalog";
 import { CaptureView, type CaptureViewProps } from "./components/CaptureView";
+import { CircuitArt, Icon } from "./components/Icons";
 import { LanguageSelector } from "./components/LanguageSelector";
 import { MensajeError } from "./components/MensajeError";
 import { ResultView } from "./components/ResultView";
@@ -21,20 +23,19 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
   const { t, i18n } = useTranslation();
   const api = useMemo(() => apiProp ?? crearClienteApi(), [apiProp]);
   const [config, setConfig] = useState<ConfigPublica | null>(null);
-  const [escenario, setEscenario] = useState<string>("");
   const [sesionId, setSesionId] = useState<string | null>(null);
   const [resultado, setResultado] = useState<IdentificationResult | null>(null);
   const [alternativa, setAlternativa] = useState<IdentificationResult | null>(null);
   const [vista, setVista] = useState<"captura" | "resultado">("captura");
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [, setFoto] = useState<{ bytes: Uint8Array; mime: string } | null>(null);
   const ultimaImagen = useRef<{ bytes: Uint8Array; mime: string } | null>(null);
   const tituloResultado = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     void api.config().then((c) => {
       setConfig(c);
-      if (c?.escenarios_simulados.length) setEscenario(c.escenarios_simulados[0]!);
     });
   }, [api]);
 
@@ -47,9 +48,10 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
 
   async function enviar(bytes: Uint8Array, mime: string) {
     ultimaImagen.current = { bytes, mime };
+    setFoto({ bytes, mime });
     setCargando(true);
     setError(null);
-    const r = sesionId ? await api.agregar(sesionId, bytes, mime, idioma) : await api.crear(bytes, mime, idioma, escenario || undefined);
+    const r = sesionId ? await api.agregar(sesionId, bytes, mime, idioma) : await api.crear(bytes, mime, idioma);
     setCargando(false);
     if (r.ok) {
       ultimaImagen.current = null;
@@ -97,6 +99,7 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
     setResultado(null);
     setError(null);
     ultimaImagen.current = null;
+    setFoto(null);
     setVista("captura");
   }
 
@@ -104,37 +107,21 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
   const mb = Math.round((limites.maxBytes / (1024 * 1024)) * 10) / 10;
 
   return (
-    <div className="app">
-      <header>
-        <div>
-          <h1>{t("app.titulo")}</h1>
-          <p className="ayuda">{t("app.subtitulo")}</p>
-        </div>
+    <div className="btc-page">
+      <header className="app-bar">
+        <h1 className="brand">
+          <span className="brand-mark"><Icon name="chip" /></span>
+          <span>{t("app.titulo")}</span>
+        </h1>
         <nav className="app-nav" aria-label={t("app.catalogo")}>
-          <a href="/catalog">{t("app.catalogo")}</a>
+          <a className="tonal" href="/catalog"><Icon name="grid" /><span>{t("app.catalogo")}</span></a>
           <LanguageSelector />
         </nav>
       </header>
 
-      <main>
-        {config?.modo === "simulado" && (
-          <div className="simulado" role="status">
-            <p>{t("app.modo_simulado")}</p>
-            {config.escenarios_simulados.length > 0 && !sesionId && (
-              <label>
-                {t("app.escenario")}{" "}
-                <select value={escenario} onChange={(e) => setEscenario(e.currentTarget.value)}>
-                  {config.escenarios_simulados.map((e) => (
-                    <option key={e} value={e}>
-                      {e}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-        )}
-
+      <main className="home-main">
+        {vista === "resultado" && resultado ? <p className="ayuda">{t("app.subtitulo")}</p> : null}
+        {vista === "resultado" && resultado && esApta(resultado) && <PhotoCatalogFlow key={resultado.id} identificationId={resultado.id} locale={idioma} />}
         {vista === "resultado" && resultado ? (
           <ResultView
             ref={tituloResultado}
@@ -151,26 +138,47 @@ export function App({ api: apiProp, decodificar, medios, seguro }: AppProps) {
             {...(alternativa ? { onVerOtra: verOtra } : {})}
           />
         ) : (
-          <>
-            <CaptureView
-              limites={limites}
-              deshabilitado={cargando}
-              onImagen={(b, m) => void enviar(b, m)}
-              {...(decodificar ? { decodificar } : {})}
-              {...(medios !== undefined ? { medios } : {})}
-              {...(seguro !== undefined ? { seguro } : {})}
-            />
-            {resultado && (
-              <button type="button" className="secundario" onClick={() => setVista("resultado")}>
-                {t("resultado.titulo")}
-              </button>
-            )}
-          </>
+          <section className="home-composition">
+            <div className="circuit-art" aria-hidden="true"><CircuitArt /></div>
+            <div className="home-copy">
+              <p className="eyebrow">{t("app.eyebrow")}</p>
+              <p className="home-title" aria-hidden="true">
+                <span>{t("app.lema_1")}</span>
+                <br />
+                <span>{t("app.lema_2")}</span>
+              </p>
+              <p className="home-lead">{t("app.subtitulo")}</p>
+            </div>
+            <div className="home-actions">
+              <CaptureView
+                limites={limites}
+                deshabilitado={cargando}
+                onImagen={(b, m) => void enviar(b, m)}
+                {...(decodificar ? { decodificar } : {})}
+                {...(medios !== undefined ? { medios } : {})}
+                {...(seguro !== undefined ? { seguro } : {})}
+              />
+              {resultado && (
+                <button type="button" className="tonal secundario" onClick={() => setVista("resultado")}>
+                  {t("resultado.titulo")}
+                </button>
+              )}
+            </div>
+          </section>
         )}
 
         <div aria-live="polite" className="vivo">
-          {cargando && <p>{t("captura.analizando")}</p>}
+          {cargando && (
+            <div className="preparation-status">
+              <span className="spinner" aria-hidden="true" />
+              <p>{t("captura.analizando")}</p>
+            </div>
+          )}
         </div>
+
+        {vista === "captura" && !cargando && (
+          <CatalogEntryList locale={idioma} />
+        )}
         {error && (
           <MensajeError
             texto={t(`errores.${error}`, { defaultValue: t("errores.desconocido"), formatos, mb, menor: limites.minLadoMenor, mayor: limites.minLadoMayor })}

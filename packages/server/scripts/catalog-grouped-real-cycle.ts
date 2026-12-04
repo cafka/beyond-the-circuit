@@ -34,6 +34,7 @@ import {
   mapVerifiableComponents,
   normalizeDocumentedFacts,
   planOperationFamily,
+  projectGroupedConversionOutputIds,
   projectGroupedPythonConverter,
   projectGroupedSourceCandidate,
   sha256,
@@ -115,7 +116,7 @@ const CYCLE_CONFIG = {
   storage: { catalog_database_path: DB, artifact_root: ARTIFACT_ROOT, private_working_root: WORK_ROOT },
   converter: {
     id: "btc-opencascade-step-glb",
-    version: "1.0.0",
+    version: "1.1.0",
     executable_id: "cadquery-ocp",
     executable_version: PYTHON_OCP_PACKAGE_VERSION,
     allowed_input_formats: ["step"] as const,
@@ -766,8 +767,8 @@ async function main(): Promise<void> {
     const resumeDownload = async (resource: (typeof RESOURCES)[number]): Promise<boolean> => {
       const operationBase = operationIdFor(resource.key);
       const rows = connection.prepare(
-        "SELECT id, source_id, operation_id, result, failure_json, artifact_id FROM resource_attempts WHERE operation_id = ? OR operation_id LIKE ? ORDER BY rowid",
-      ).all([operationBase, `${operationBase}:retry:%`]);
+        "SELECT id, source_id, operation_id, result, failure_json, artifact_id FROM resource_attempts WHERE operation_id = ? OR operation_id LIKE ? OR operation_id LIKE ? ORDER BY rowid",
+      ).all([operationBase, `${operationBase}:retry:%`, `${operationBase}-retry-%`]);
       const successfulRows = rows.filter((row) => row.result === "ok");
       for (const row of [...successfulRows].reverse()) {
         if (typeof row.id !== "string" || typeof row.operation_id !== "string"
@@ -1001,9 +1002,10 @@ async function main(): Promise<void> {
       executablePath: runtimeConverter.executablePath,
       privateWorkingRoot: CYCLE_CONFIG.storage.private_working_root,
       inputFormats: runtimeConverter.allowedInputFormats.map((format) => ({ format, extension: format })),
-      parameterSets: [{ version: "1.0", rules: {} }],
+      parameterSets: [{ version: "2.0", rules: {} }],
       fixedEnvironment: {},
       maxInputBytes: CYCLE_CONFIG.limits.converter_output_bytes,
+      receiptFileSuffix: ".receipt.json",
       buildArguments: ({ inputPath, outputPath, inputFormat, inputSha256 }) => buildPythonOcpConverterArguments({
         launcherArguments: runtimeConverter.launcherArguments,
         converterScriptPath: PYTHON_CONVERTER,
@@ -1058,8 +1060,17 @@ async function main(): Promise<void> {
       }
     }
     if (conversionArtifactId === null || conversionArtifactBytes === null || conversionProvenanceId === null) {
-      const occupiedConversionIds = exactConversionRecords.map((_record, index) =>
-        index === 0 ? conversionOperationId : `${conversionOperationId}:retry:${index}`);
+      const occupiedConversionIds = exactConversionRecords.map((record, index) => {
+        if (typeof record.metadata_json === "string") {
+          try {
+            const metadata = JSON.parse(record.metadata_json) as { operation_id?: unknown };
+            if (typeof metadata.operation_id === "string") return metadata.operation_id;
+          } catch {
+            // Fall through to the historical ordinal projection.
+          }
+        }
+        return index === 0 ? conversionOperationId : `${conversionOperationId}:retry:${index}`;
+      });
       const conversionPlan = planOperationFamily({
         baseOperationId: conversionOperationId,
         attempts: occupiedConversionIds.map((operationId, index) => ({
@@ -1071,19 +1082,19 @@ async function main(): Promise<void> {
         remainingAttempts: CYCLE_CONFIG.limits.conversion_attempts,
       });
       if (conversionPlan.action !== "attempt") throw new Error("Conversion reuse was planned without a checksum-verified artifact");
-      const conversionSuffix = conversionPlan.retryNumber === 0 ? "" : `-retry-${conversionPlan.retryNumber}`;
+      const conversionIds = projectGroupedConversionOutputIds({ idSeed, retryNumber: conversionPlan.retryNumber });
       const conversion = await converter.convert({
         schemaVersion: "1.0", analysisVersionId, operationId: conversionPlan.operationId, correlationId: "task-19-6-grouped-cad-cycle",
-        input: { artifactId: conversionInput.artifactId, sha256: conversionInput.sha256, format: "step" }, parameters: { version: "1.0", values: {} },
+        input: { artifactId: conversionInput.artifactId, sha256: conversionInput.sha256, format: "step" }, parameters: { version: "2.0", values: {} },
         limits: CYCLE_CONFIG.limits,
         authorization: null,
         provenance: { sourceIds: [cadSource.source.id], resourceAttemptIds: [conversionInput.attemptId] },
-        outputArtifactId: `artifact-rpi5-real-glb-${idSeed}${conversionSuffix}`, provenanceId: `provenance-cad-conversion-${idSeed}${conversionSuffix}`, artifactLinkId: `link-cad-conversion-${idSeed}${conversionSuffix}`,
+        ...conversionIds,
       }, new AbortController().signal);
       if (!conversion.ok) throw new Error(`STEP to GLB conversion failed: ${conversion.message}`);
       conversionArtifactId = conversion.artifact.id;
       conversionArtifactBytes = conversion.artifact.byte_size;
-      conversionProvenanceId = `provenance-cad-conversion-${idSeed}${conversionSuffix}`;
+      conversionProvenanceId = conversionIds.provenanceId;
     }
     if (conversionArtifactId === null || conversionArtifactBytes === null || conversionProvenanceId === null) {
       throw new Error("No checksum-verified conversion artifact is available");
@@ -1219,7 +1230,7 @@ async function main(): Promise<void> {
     const result = {
       schema_version: "btc-grouped-cad-cycle-result/1.0",
       cycle_config_sha256: cycleConfigSha256,
-      package: { name: "cadquery-ocp", version: PYTHON_OCP_PACKAGE_VERSION, converter: "btc-python-ocp-step-glb@1.0.0", npm_fallback: "opencascade-tools@0.0.9 (unused)", pdf_parser: "pdf-parse@2.4.5" },
+      package: { name: "cadquery-ocp", version: PYTHON_OCP_PACKAGE_VERSION, converter: "btc-python-ocp-step-glb@1.1.0", npm_fallback: "opencascade-tools@0.0.9 (unused)", pdf_parser: "pdf-parse@2.4.5" },
       downloaded_artifacts: [...resourceByKey.entries()].map(([key, item]) => ({ key, locator: item.source.locator, artifact_id: item.artifactId, sha256: sha256(artifactBytes.get(key)!), bytes: artifactBytes.get(key)!.byteLength })),
       resource_statuses: RESOURCES.map((resource) => resourceStatuses.get(resource.key)),
       coverage,

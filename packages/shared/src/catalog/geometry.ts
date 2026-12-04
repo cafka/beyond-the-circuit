@@ -5,6 +5,7 @@ import {
   CatalogSchemaVersionSchema,
 } from "./evidence";
 import { CadStatusSchema } from "./operations";
+import { ViewerPresentationSchema } from "./presentation";
 
 /** Schema version for geometry, education, and viewer contracts. */
 export const GEOMETRY_SCHEMA_VERSION = CATALOG_SCHEMA_VERSION;
@@ -12,6 +13,9 @@ export const GEOMETRY_SCHEMA_VERSION = CATALOG_SCHEMA_VERSION;
 const SchemaVersionSchema = CatalogSchemaVersionSchema;
 const IdSchema = z.string().trim().min(1);
 const LabelSchema = z.string().trim().min(1);
+
+/** Stable viewer-only root for a loaded glTF scene without one named CAD ancestor. */
+export const GLTF_SCENE_ROOT_SENTINEL = "__btc_gltf_scene_root__" as const;
 const IdListSchema = z.array(IdSchema).refine(
   (values) => new Set(values).size === values.length,
   "Identifiers must be unique",
@@ -635,8 +639,18 @@ export const ViewerProjectionSchema = z
     components: z.array(ViewerComponentSchema),
     cards: z.array(EducationalCardProjectionSchema),
     coverage: CoverageSummarySchema,
+    /** Optional presentation layers bound to the GLB checksum. Absent on projections published before it existed. */
+    presentation: ViewerPresentationSchema.optional(),
   })
   .superRefine((projection, ctx) => {
+    if (projection.presentation !== undefined && projection.glb_artifact !== null
+        && projection.presentation.base_glb_sha256 !== projection.glb_artifact.checksum.toLowerCase()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["presentation", "base_glb_sha256"],
+        message: "Presentation layers must be bound to the projected GLB checksum",
+      });
+    }
     if (projection.available_faces.length > 0 && projection.glb_artifact === null) {
       ctx.addIssue({
         code: "custom",

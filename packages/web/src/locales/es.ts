@@ -2,9 +2,10 @@ export const es = {
   app: {
     titulo: "Beyond the Circuit",
     subtitulo: "Identificación visual de placas electrónicas",
-    modo_simulado: "Modo simulado: las respuestas provienen de proveedores de prueba, no de Gemini.",
-    escenario: "Escenario de prueba",
     catalogo: "Explorar catálogo",
+    eyebrow: "Mirá más allá de la superficie",
+    lema_1: "La electrónica",
+    lema_2: "de cerca",
   },
   idioma: { etiqueta: "Idioma", es: "Español", en: "English" },
   captura: {

@@ -13,7 +13,7 @@ function apiFalsa(over: Partial<ClienteApi> = {}): ClienteApi {
     agregar: vi.fn(async () => ({ ok: true as const, resultado: resultado("candidata_consistente", { ronda: 2 }) })),
     separar: vi.fn(async () => ({ ok: false as const, codigo: "separacion_no_aplicable" })),
     ...over,
-  };
+  } as ClienteApi;
 }
 
 describe("App", () => {

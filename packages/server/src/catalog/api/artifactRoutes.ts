@@ -7,7 +7,9 @@ import type { ArtifactStore, SqliteConnectionPort } from "../ports";
 
 const OPAQUE_ARTIFACT_ID = /^[A-Za-z0-9._~-]{1,200}$/;
 
-export const VIEWER_ARTIFACT_MEDIA_TYPES = ["model/gltf-binary"] as const;
+export const VIEWER_ARTIFACT_MEDIA_TYPES = ["model/gltf-binary", "image/png", "application/json"] as const;
+/** Presentation media are served only for derived outputs (geometry_output links), never for retrieved source resources. */
+const DERIVED_ONLY_MEDIA_TYPES: readonly string[] = ["image/png", "application/json"];
 
 type ViewerArtifactMediaType = (typeof VIEWER_ARTIFACT_MEDIA_TYPES)[number];
 type ArtifactHttpErrorCode = CatalogHttpError["error"]["code"];
@@ -16,6 +18,8 @@ const MEDIA_RESPONSE: Readonly<Record<ViewerArtifactMediaType, {
   readonly disposition: string;
 }>> = {
   "model/gltf-binary": { disposition: "inline; filename=\"artifact.glb\"" },
+  "image/png": { disposition: "inline; filename=\"presentation-layer.png\"" },
+  "application/json": { disposition: "inline; filename=\"presentation-manifest.json\"" },
 };
 
 interface ByteRange {
@@ -169,6 +173,12 @@ export async function registerArtifactRoutes(
       return sendError(reply, request, 415, "artifact_media_not_allowed", "Artifact media type is not allowed");
     }
     const mediaType = artifact.media_type as ViewerArtifactMediaType;
+    if (DERIVED_ONLY_MEDIA_TYPES.includes(mediaType)) {
+      const links = metadata.listLinks(artifact.id);
+      if (links.length === 0 || links.some((link) => link.role !== "geometry_output")) {
+        return sendError(reply, request, 415, "artifact_media_not_allowed", "Artifact media type is not allowed");
+      }
+    }
 
     try {
       await lifecycle.verifyActive(artifact.id);

@@ -258,6 +258,58 @@ function parseEntity(row: SqliteRow, schemaVersion: string): EntityRecord {
   });
 }
 
+function compareEntityId(left: EntityRecord, right: EntityRecord): number {
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
+function orderEntitiesParentFirst(
+  entities: readonly EntityRecord[],
+  analysisId: string,
+): readonly EntityRecord[] {
+  const byId = new Map(entities.map((entity) => [entity.id, entity]));
+  const childrenByParent = new Map<string, EntityRecord[]>();
+  const remainingParents = new Map<string, number>();
+
+  for (const entity of entities) {
+    remainingParents.set(entity.id, entity.parent_id === null ? 0 : 1);
+    if (entity.parent_id === null) continue;
+    if (!byId.has(entity.parent_id)) {
+      throw new CoreRepositoryError(
+        "invalid_aggregate",
+        `Entity ${entity.id} references missing parent ${entity.parent_id} outside analysis ${analysisId}; successor copies require every parent in the same aggregate`,
+      );
+    }
+    const siblings = childrenByParent.get(entity.parent_id) ?? [];
+    siblings.push(entity);
+    childrenByParent.set(entity.parent_id, siblings);
+  }
+
+  const ready = entities.filter((entity) => entity.parent_id === null).sort(compareEntityId);
+  const ordered: EntityRecord[] = [];
+  while (ready.length > 0) {
+    const entity = ready.shift()!;
+    ordered.push(entity);
+    for (const child of (childrenByParent.get(entity.id) ?? []).sort(compareEntityId)) {
+      const next = (remainingParents.get(child.id) ?? 0) - 1;
+      remainingParents.set(child.id, next);
+      if (next === 0) ready.push(child);
+    }
+    ready.sort(compareEntityId);
+  }
+
+  if (ordered.length !== entities.length) {
+    const cycleEntityIds = entities
+      .filter((entity) => (remainingParents.get(entity.id) ?? 0) > 0)
+      .map((entity) => entity.id)
+      .sort();
+    throw new CoreRepositoryError(
+      "invalid_aggregate",
+      `Entity hierarchy for analysis ${analysisId} contains a parent cycle involving: ${cycleEntityIds.join(", ")}`,
+    );
+  }
+  return ordered;
+}
+
 export class AnalysisRepository {
   constructor(private readonly connection: SqliteConnectionPort) {}
 
@@ -369,6 +421,10 @@ export class AnalysisRepository {
         );
       }
       unique(Object.values(input.entityIdsByPredecessorId), "Successor entity");
+      const entitiesInInsertionOrder = orderEntitiesParentFirst(
+        predecessor.entities,
+        predecessor.analysis.id,
+      );
 
       executor.prepare(
         `INSERT INTO identification_inputs(
@@ -389,7 +445,7 @@ export class AnalysisRepository {
         `INSERT INTO entities(id, analysis_version_id, kind, parent_id, stable_key, label)
          VALUES (?, ?, ?, ?, ?, ?)`,
       );
-      for (const entity of predecessor.entities) {
+      for (const entity of entitiesInInsertionOrder) {
         insertEntity.run([
           input.entityIdsByPredecessorId[entity.id],
           successor.id,

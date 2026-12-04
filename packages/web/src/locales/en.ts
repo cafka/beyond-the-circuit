@@ -4,9 +4,10 @@ export const en: Diccionario = {
   app: {
     titulo: "Beyond the Circuit",
     subtitulo: "Visual identification of electronic boards",
-    modo_simulado: "Simulated mode: answers come from test providers, not from Gemini.",
-    escenario: "Test scenario",
     catalogo: "Explore catalog",
+    eyebrow: "Look beyond the surface",
+    lema_1: "Electronics",
+    lema_2: "up close",
   },
   idioma: { etiqueta: "Language", es: "Español", en: "English" },
   captura: {

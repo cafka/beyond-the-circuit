@@ -33,17 +33,28 @@ let variante = 10;
 const archivo = () => new File([png(1024, 768, variante++) as BlobPart], "placa.png", { type: "image/png" });
 
 async function montar(idioma: "es" | "en" = "es") {
+  escenarioActual = "";
   renderCon(<App api={crearClienteApi(base)} decodificar={decodificadorFijo(1024, 768)} seguro medios={undefined} />, idioma);
   // la configuración pública llega del backend real
-  await screen.findByText(idioma === "es" ? /Modo simulado/ : /Simulated mode/);
+  await screen.findByTestId("entrada-archivo");
 }
 
 async function subir(f: File = archivo()) {
   await userEvent.upload(screen.getByTestId("entrada-archivo"), f);
 }
 
+// La interfaz ya no envía escenario: el arnés de prueba lo inyecta como cabecera del backend simulado.
+let escenarioActual = "";
+const fetchOriginal = globalThis.fetch;
+globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  if (escenarioActual && String(input).endsWith("/api/identifications") && init?.method === "POST") {
+    return fetchOriginal(input, { ...init, headers: { ...(init.headers as Record<string, string>), "x-escenario": escenarioActual } });
+  }
+  return fetchOriginal(input, init);
+}) as typeof fetch;
+
 async function elegirEscenario(nombre: string) {
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: /Escenario de prueba|Test scenario/ }), nombre);
+  escenarioActual = nombre;
 }
 
 describe("recorrido integral navegador → backend → presentación", () => {

@@ -11,6 +11,9 @@
     "test:catalog": "vitest --run --config vitest.catalog.config.ts",
     "e2e:catalog:real": "tsx scripts/catalog-real-e2e.ts",
     "e2e:catalog:grouped-cad": "tsx scripts/catalog-grouped-real-cycle.ts",
+    "catalog:optimize-glb": "tsx scripts/catalog-optimize-active-glb.ts",
+    "catalog:inspect-glb": "tsx scripts/inspect-active-catalog-glb.ts",
+    "catalog:refine-appearance": "tsx scripts/catalog-refine-appearance.ts",
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
@@ -28,6 +31,9 @@
     "opencascade-tools": "0.0.9",
     "pdf-parse": "2.4.5",
     "tsx": "^4.23.15"
+  },
+  "optionalDependencies": {
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

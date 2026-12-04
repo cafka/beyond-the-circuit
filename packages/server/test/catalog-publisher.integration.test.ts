@@ -229,7 +229,7 @@ function geometryRecord(id: string, artifactId: string, checksum: string): Geome
         root_node_name: `front-root-${id}`,
         part_ids: [part.id],
         evidence_ids: [`evidence-${id}`],
-        unsupported_region_ids: [],
+        unsupported_region_ids: [`unsupported-${id}`],
       },
       rear: {
         face: "rear",
@@ -249,7 +249,7 @@ function geometryRecord(id: string, artifactId: string, checksum: string): Geome
           face: "front",
           state: "partial",
           supported_region_ids: [part.node_name!],
-          unknown_region_ids: [],
+          unknown_region_ids: [`unsupported-${id}`],
           evidence_ids: [`evidence-${id}`],
         },
         rear: {

@@ -5,8 +5,8 @@ import { guardarIdioma } from "../i18n";
 export function LanguageSelector() {
   const { t, i18n } = useTranslation();
   return (
-    <label className="idioma">
-      {t("idioma.etiqueta")}{" "}
+    <label className="language-switch">
+      <span className="sr-only">{t("idioma.etiqueta")}</span>
       <select
         value={i18n.language}
         onChange={(e) => {

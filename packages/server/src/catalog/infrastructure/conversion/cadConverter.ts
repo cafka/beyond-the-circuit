@@ -24,8 +24,13 @@ import { ProvenanceRepository, SourceRepository } from "../sqlite";
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export function isSafeCadConversionIdentifier(value: string): boolean {
+  return SAFE_NAME.test(value);
+}
 const ENVIRONMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFAULT_DIAGNOSTIC_BYTES = 4_096;
+const MAX_RECEIPT_BYTES = 65_536;
 const MAX_ARGUMENTS = 256;
 const MAX_ARGUMENT_BYTES = 4_096;
 
@@ -109,6 +114,7 @@ export interface IsolatedProcessCadConverterOptions extends CommonConverterOptio
   readonly parameterSets: readonly CadParameterSet[];
   readonly fixedEnvironment: Readonly<Record<string, string>>;
   readonly maxInputBytes: number;
+  readonly receiptFileSuffix?: ".receipt.json";
   readonly buildArguments: (context: ConverterArgumentContext) => readonly string[];
   readonly runner?: DirectProcessRunner;
   readonly budgetGuard?: BudgetInvocationGuard;
@@ -136,6 +142,7 @@ interface ConversionExecution {
   readonly warnings: readonly string[];
   readonly diagnostics: CadConversionDiagnostics;
   readonly durationMs: number;
+  readonly receipt: Readonly<Record<string, unknown>> | null;
 }
 
 class ConversionFailure extends Error {
@@ -250,10 +257,10 @@ function normalizedParameters(
 }
 
 function assertRequest(request: CadConversionRequest): void {
-  if (!SAFE_NAME.test(request.analysisVersionId) || !SAFE_NAME.test(request.operationId)
-      || !SAFE_NAME.test(request.correlationId) || !SAFE_NAME.test(request.input.artifactId)
-      || !SAFE_NAME.test(request.outputArtifactId) || !SAFE_NAME.test(request.provenanceId)
-      || !SAFE_NAME.test(request.artifactLinkId) || !SHA256.test(request.input.sha256)) {
+  if (!isSafeCadConversionIdentifier(request.analysisVersionId) || !isSafeCadConversionIdentifier(request.operationId)
+      || !isSafeCadConversionIdentifier(request.correlationId) || !isSafeCadConversionIdentifier(request.input.artifactId)
+      || !isSafeCadConversionIdentifier(request.outputArtifactId) || !isSafeCadConversionIdentifier(request.provenanceId)
+      || !isSafeCadConversionIdentifier(request.artifactLinkId) || !SHA256.test(request.input.sha256)) {
     throw new ConversionFailure("validation_failed", "invalid_request", "Conversion request identifiers or checksum are invalid", false);
   }
   validatePositiveLimit(request.limits.operation_timeout_ms, "operation_timeout_ms");
@@ -497,7 +504,8 @@ abstract class ArtifactBackedCadConverter implements CadConverter {
               parameters: {
                 parameter_version: request.parameters.version,
                 values: prepared.parameters,
-              },
+                receipt: execution.receipt,
+              } as never,
               input_checksums: [inputArtifact.sha256],
               output_checksum: artifact.sha256,
               created_at: createdAt,
@@ -547,6 +555,7 @@ abstract class ArtifactBackedCadConverter implements CadConverter {
         warnings: execution.warnings.map((warning) => ({ code: "converter_warning", message: warning })),
         checksums: { input: inputArtifact.sha256, output: activated.artifact.sha256 },
         metadata: {
+          operation_id: request.operationId,
           input_artifact_id: inputArtifact.id,
           output_artifact_id: activated.artifact.id,
           input_format: request.input.format,
@@ -556,6 +565,9 @@ abstract class ArtifactBackedCadConverter implements CadConverter {
           engine_id: engine.id,
           engine_version: engine.version,
           parameter_version: request.parameters.version,
+          receipt_sha256: execution.receipt === null ? null : fingerprint(execution.receipt),
+          receipt_schema_version: typeof execution.receipt?.schema_version === "string"
+            ? execution.receipt.schema_version : null,
           validation_status: "not_validated",
           diagnostics_truncated: diagnostics.truncated,
         },
@@ -599,6 +611,7 @@ abstract class ArtifactBackedCadConverter implements CadConverter {
         },
         checksums: SHA256.test(request.input.sha256) ? { input: request.input.sha256 } : {},
         metadata: {
+          operation_id: request.operationId,
           input_artifact_id: request.input.artifactId,
           output_artifact_id: null,
           converter_id: this.id,
@@ -839,7 +852,30 @@ export class IsolatedProcessCadConverter extends ArtifactBackedCadConverter {
         throw new ConversionFailure("size_exceeded", "output_size_exceeded", "Converter output exceeded its byte limit", false, diagnostics);
       }
       const bytes = Uint8Array.from(await readFile(outputPath));
-      return { bytes, warnings: [], diagnostics, durationMs: result.durationMs };
+      let receipt: Readonly<Record<string, unknown>> | null = null;
+      if (this.options.receiptFileSuffix !== undefined) {
+        const receiptPath = `${outputPath}${this.options.receiptFileSuffix}`;
+        const receiptBytes = await readFile(receiptPath).catch((error: unknown) => {
+          throw new ConversionFailure(
+            "conversion_failed", "output_missing", "Converter did not produce its required receipt", true, diagnostics, { cause: error },
+          );
+        });
+        if (receiptBytes.byteLength === 0 || receiptBytes.byteLength > MAX_RECEIPT_BYTES) {
+          throw new ConversionFailure(
+            "conversion_failed", "process_failed", "Converter receipt is empty or exceeds its configured bound", false, diagnostics,
+          );
+        }
+        try {
+          const parsed: unknown = JSON.parse(receiptBytes.toString("utf8"));
+          if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("receipt root");
+          receipt = parsed as Readonly<Record<string, unknown>>;
+        } catch (error) {
+          throw new ConversionFailure(
+            "conversion_failed", "process_failed", "Converter receipt is not a JSON object", false, diagnostics, { cause: error },
+          );
+        }
+      }
+      return { bytes, warnings: [], diagnostics, durationMs: result.durationMs, receipt };
     } catch (error) {
       if (error instanceof ConversionFailure || error instanceof BudgetGuardError) throw error;
       throw new ConversionFailure(
@@ -895,6 +931,6 @@ export class DeterministicFakeCadConverter extends ArtifactBackedCadConverter {
       version: request.parameters.version,
       values: prepared.parameters,
     });
-    return { bytes, warnings: [], diagnostics: emptyDiagnostics(), durationMs: 0 };
+    return { bytes, warnings: [], diagnostics: emptyDiagnostics(), durationMs: 0, receipt: null };
   }
 }

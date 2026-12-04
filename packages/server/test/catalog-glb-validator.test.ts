@@ -163,6 +163,19 @@ describe("GlbValidator", () => {
     });
   });
 
+  it("validates the explicit viewer scene sentinel against every default-scene root", async () => {
+    const document = validDocument();
+    const { validator } = await harness(glb(document));
+
+    const result = await validator.validate(request({
+      roots: { faces: { front: "__btc_gltf_scene_root__" }, accessories: [] },
+      mappings: [{ componentId: "component-processor", nodeName: "processor", face: "front" }],
+    }));
+
+    expect(result.ok).toBe(true);
+    expect(result.metadata.roots.faces.front).toBe("__btc_gltf_scene_root__");
+  });
+
   it("rejects and quarantines every external or embedded URI", async () => {
     const document = { ...validDocument(), images: [{ uri: "https://untrusted.invalid/texture.png" }] };
     const { database, validator } = await harness(glb(document));

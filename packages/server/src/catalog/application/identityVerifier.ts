@@ -161,18 +161,43 @@ export function normalizeIdentityForComparison(
   return normalized.replace(/\s+/gu, " ");
 }
 
+/**
+ * Comparison key per dimension. A commercial model is equivalent with or without a leading manufacturer
+ * name (or known publisher alias); revision and variant tokens are never dropped and the prefix is only
+ * removed when something remains after it.
+ */
+export function identityComparisonKey(
+  dimension: IdentityDimension,
+  value: string,
+  options: IdentityComparisonOptions,
+  manufacturers: readonly string[],
+): string {
+  const normalized = normalizeIdentityForComparison(value, options);
+  if (dimension !== "commercial_model") return normalized;
+  const tokens = normalized.split(" ");
+  let strip = 0;
+  for (const name of manufacturers) {
+    const prefix = normalizeIdentityForComparison(name, options).split(" ").filter((token) => token !== "");
+    if (prefix.length > strip && prefix.length < tokens.length && prefix.every((token, index) => tokens[index] === token)) {
+      strip = prefix.length;
+    }
+  }
+  return tokens.slice(strip).join(" ");
+}
+
 function scopesAreCompatible(
   requested: ApplicabilityScope,
   asserted: ApplicabilityScope,
   options: IdentityComparisonOptions,
+  manufacturers: readonly string[],
 ): boolean {
   return IDENTITY_DIMENSIONS.every((dimension) => {
     const requestedValue = requested[dimension];
     const assertedValue = asserted[dimension];
     return requestedValue === null
       || assertedValue === null
-      || normalizeIdentityForComparison(requestedValue, options)
-        === normalizeIdentityForComparison(assertedValue, options);
+      || identityComparisonKey(dimension, requestedValue, options, manufacturers)
+        === identityComparisonKey(dimension, assertedValue, options, manufacturers);
   });
 }
 
@@ -270,6 +295,8 @@ export class IdentityVerifier {
   verify(
     ingested: AnalysisIngestionResult,
     sourceAssertions: readonly IdentitySourceAssertion[] = [],
+    /** Publisher names and aliases (registry/descriptors) that may prefix a commercial model. */
+    knownManufacturers: readonly string[] = [],
   ): PlannerIdentityScope {
     const boards = ingested.analysis.entities.filter((entity) => entity.kind === "board");
     if (boards.length !== 1) {
@@ -279,6 +306,10 @@ export class IdentityVerifier {
     const baseClaims = modelClaims(ingested, board.id, this.options);
     const requestedScope: ApplicabilityScope = { ...EMPTY_SCOPE };
     for (const claim of baseClaims) requestedScope[claim.dimension] = claim.source_spelling;
+    const manufacturers = [
+      ...knownManufacturers,
+      ...baseClaims.filter((claim) => claim.dimension === "manufacturer").map((claim) => claim.source_spelling),
+    ];
 
     const excludedAccessoryAssertionIds: string[] = [];
     const inapplicableSourceAssertionIds: string[] = [];
@@ -289,7 +320,7 @@ export class IdentityVerifier {
         excludedAccessoryAssertionIds.push(assertion.id);
         continue;
       }
-      if (!scopesAreCompatible(requestedScope, assertion.applicability, this.options)) {
+      if (!scopesAreCompatible(requestedScope, assertion.applicability, this.options, manufacturers)) {
         inapplicableSourceAssertionIds.push(assertion.id);
         continue;
       }
@@ -331,7 +362,9 @@ export class IdentityVerifier {
     const dimensions: VerifiedIdentityDimension[] = [];
     for (const dimension of IDENTITY_DIMENSIONS) {
       const dimensionClaims = claims.filter((claim) => claim.dimension === dimension);
-      const comparisonValues = unique(dimensionClaims.map((claim) => claim.comparison_value));
+      // Equivalence key: a model with or without a leading manufacturer/publisher name is the same model.
+      const comparisonValues = unique(dimensionClaims.map((claim) =>
+        identityComparisonKey(dimension, claim.source_spelling, this.options, manufacturers)));
       const reportedForDimension = contradictions.some((item) => item.dimension === dimension);
 
       if (comparisonValues.length > 1) {
@@ -372,11 +405,14 @@ export class IdentityVerifier {
         continue;
       }
 
+      // Highest evidence rank first; among equivalent spellings keep the fuller (manufacturer-qualified) one.
+      const termCount = (claim: ComparableClaim) => claim.comparison_value.split(" ").length;
       const selected = [...dimensionClaims].sort((left, right) => comparisonRank(right) - comparisonRank(left))[0]!;
+      const fullest = dimensionClaims.reduce((best, claim) => (termCount(claim) > termCount(best) ? claim : best), selected);
       dimensions.push({
         dimension,
         path: IDENTITY_PATHS[dimension],
-        value: selected.source_spelling,
+        value: dimension === "commercial_model" ? fullest.source_spelling : selected.source_spelling,
         comparison_value: selected.comparison_value,
         state: selected.state,
         quality: selected.quality,

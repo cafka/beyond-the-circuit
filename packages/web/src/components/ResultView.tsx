@@ -1,6 +1,6 @@
 import { forwardRef } from "react";
 import { useTranslation } from "react-i18next";
-import type { AtributosCandidato, IdentificationResult, Procedencia, ProcedenciaModelo } from "@btc/shared";
+import { nombreComercial, type AtributosCandidato, type IdentificationResult, type Procedencia, type ProcedenciaModelo } from "@btc/shared";
 
 const ATRIBUTOS: (keyof AtributosCandidato)[] = ["fabricante", "familia", "modelo_comercial", "variante_fisica", "sku", "revision_hardware"];
 
@@ -41,7 +41,7 @@ export const ResultView = forwardRef<HTMLHeadingElement, ResultViewProps>(functi
   const nombreAtributo = (a: string | null) => t(`resultado.atributos.${a ?? "otro"}`);
   const procedencia = (p: Procedencia) => t("resultado.procedencia", { modelo: p.modelo, ronda: p.ronda });
   const describirCandidato = (a: AtributosCandidato) =>
-    [a.fabricante, a.modelo_comercial, a.variante_fisica].filter(Boolean).join(" · ") || t("resultado.sin_determinar");
+    [nombreComercial(a.fabricante, a.modelo_comercial), a.variante_fisica].filter(Boolean).join(" · ") || t("resultado.sin_determinar");
   const usd = (n: number | null) => (n === null ? t("resultado.desconocido") : n.toFixed(6));
   const rondaDe = new Map(r.observaciones.map((o) => [o.imagen_id, o.ronda]));
   /** Agrupa las procedencias por modelo: «modelo A (fotos 1, 2); modelo B (foto 1)». */
@@ -57,7 +57,7 @@ export const ResultView = forwardRef<HTMLHeadingElement, ResultViewProps>(functi
   const hallazgosVisibles = r.hallazgos.filter((h) => h.tipo !== "complemento");
 
   return (
-    <section aria-labelledby="titulo-resultado" className="tarjeta resultado">
+    <section aria-labelledby="titulo-resultado" className="menu-panel resultado">
       <h2 id="titulo-resultado" ref={ref} tabIndex={-1}>
         {t("resultado.titulo")}
       </h2>

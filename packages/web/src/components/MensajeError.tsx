@@ -4,7 +4,7 @@ export function MensajeError({ texto, accion }: { texto: string; accion?: { etiq
       <span aria-hidden="true">⚠ </span>
       {texto}
       {accion && (
-        <button type="button" className="secundario" onClick={accion.onClick}>
+        <button type="button" className="tonal" onClick={accion.onClick}>
           {accion.etiqueta}
         </button>
       )}

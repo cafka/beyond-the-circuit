@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LimitesImagen } from "@btc/shared";
 import { decodificarConNavegador, validarImagenLocal, type Decodificador } from "../validacion";
+import { Icon } from "./Icons";
 import { MensajeError } from "./MensajeError";
 
 export type CodigoCamara = "contexto_inseguro" | "no_soportada" | "permiso_denegado" | "sin_camara" | "error";
@@ -121,18 +122,22 @@ export function CaptureView({
   const mb = Math.round((limites.maxBytes / (1024 * 1024)) * 10) / 10;
 
   return (
-    <section aria-labelledby="titulo-captura" className="tarjeta">
+    <section aria-labelledby="titulo-captura" className="capture-panel">
       <h2 id="titulo-captura">{t("captura.titulo")}</h2>
-      <p>{t("captura.recomendacion")}</p>
+      <p className="ayuda">{t("captura.recomendacion")}</p>
 
-      <div className="acciones">
+      <div className="capture-actions">
         {camara !== "activa" && (
-          <button type="button" onClick={() => void iniciar()} disabled={deshabilitado || camara === "iniciando"}>
-            {t("captura.usar_camara")}
+          <button type="button" className="home-action camera-action" onClick={() => void iniciar()} disabled={deshabilitado || camara === "iniciando"}>
+            <span className="action-icon"><Icon name="camera" /></span>
+            <span><b>{t("captura.usar_camara")}</b></span>
+            <Icon name="arrow" />
           </button>
         )}
-        <label className={`boton-archivo${deshabilitado ? " deshabilitado" : ""}`}>
-          {t("captura.cargar_archivo")}
+        <label className={`boton-archivo home-action library-action${deshabilitado ? " deshabilitado" : ""}`}>
+          <span className="action-icon"><Icon name="plus" /></span>
+          <span><b>{t("captura.cargar_archivo")}</b></span>
+          <Icon name="arrow" />
           <input
             type="file"
             accept={limites.formatos.join(",")}
@@ -151,15 +156,15 @@ export function CaptureView({
       <div hidden={camara !== "activa"} className="camara">
         <video ref={videoRef} playsInline muted aria-label={t("captura.video")} />
         <div className="acciones">
-          <button type="button" onClick={capturar} disabled={deshabilitado}>
+          <button type="button" className="capture-shutter" onClick={capturar} disabled={deshabilitado}>
             {t("captura.capturar")}
           </button>
           {dispositivos.length > 1 && (
-            <button type="button" onClick={cambiarCamara}>
+            <button type="button" className="camera-secondary" onClick={cambiarCamara}>
               {t("captura.cambiar_camara")}
             </button>
           )}
-          <button type="button" onClick={detener}>
+          <button type="button" className="camera-secondary" onClick={detener}>
             {t("captura.cancelar")}
           </button>
         </div>
